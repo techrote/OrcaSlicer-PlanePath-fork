@@ -1,6 +1,7 @@
 #include "ScriptRuntime.hpp"
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -191,6 +192,147 @@ int main()
         c=context(); c.max_x=std::numeric_limits<double>::infinity();
         check(runtime.execute(good,c).diagnostic.error==ScriptError::InvalidContext,
               "nonfinite domain validation");
+    }
+    {
+        // Fill-local grid coordinates stay independent of physical metadata.
+        ScriptRuntime runtime;
+        auto c = context();
+        c.layer_index = 17;
+        c.layer_z = 3.6;
+        c.layer_height = 0.24;
+        c.line_width = 0.48;
+        c.spacing = 0.42;
+        c.density = 0.65;
+        c.angle = 1.25;
+        c.seed = 4294967295u;
+        c.surface = ScriptSurface::Top;
+        constexpr const char *metadata =
+            "function generate(ctx,out) "
+            "assert(ctx.layer_index==17 and ctx.layer_z==3.6) "
+            "assert(ctx.layer_height==0.24 and ctx.line_width==0.48) "
+            "assert(ctx.spacing==0.42 and ctx.density==0.65 and ctx.angle==1.25) "
+            "assert(ctx.seed==4294967295 and ctx.surface=='top') "
+            "assert(ctx.machine==nil and ctx.printer==nil and ctx.break_path==nil) "
+            "out:point(ctx.min_x,ctx.min_y) out:point(ctx.min_x+1,ctx.min_y+1) end";
+        check(runtime.execute(metadata, c).ok(), "validated physical metadata and explicit seed");
+        for (const char *field : {"layer_z", "layer_height", "line_width", "spacing",
+                                 "density", "angle", "seed", "surface", "layer_index"}) {
+            const auto source = std::string("function generate(ctx,out) ctx.") + field + "=0 end";
+            const auto r = runtime.execute(source, c);
+            check(r.diagnostic.error == ScriptError::Sandbox, "layer metadata remains immutable");
+            check(r.points.empty() && !r.statistics.vm_live_blocks_after_close,
+                  "metadata mutation discards output and frees state");
+        }
+        for (auto surface : {ScriptSurface::Top, ScriptSurface::Bottom, ScriptSurface::InternalSolid}) {
+            c.surface = surface;
+            check(runtime.execute(
+                "function generate(ctx,out) assert(ctx.surface=='top' or "
+                "ctx.surface=='bottom' or ctx.surface=='internal_solid') "
+                "out:point(0,0) out:point(1,1) end", c).ok(), "all supported surface roles");
+        }
+        c.surface = static_cast<ScriptSurface>(255);
+        check(runtime.execute(metadata, c).diagnostic.error == ScriptError::InvalidContext,
+              "invalid surface role is rejected before VM allocation");
+        for (double ScriptContext::*field : {&ScriptContext::layer_z, &ScriptContext::layer_height,
+                &ScriptContext::line_width, &ScriptContext::spacing, &ScriptContext::density,
+                &ScriptContext::angle}) {
+            for (double bad : {std::numeric_limits<double>::infinity(),
+                               std::numeric_limits<double>::quiet_NaN()}) {
+                c = context();
+                c.*field = bad;
+                const auto r = runtime.execute(good, c);
+                check(r.diagnostic.error == ScriptError::InvalidContext,
+                      "nonfinite layer metadata rejected");
+                check(r.statistics.vm_peak_retained_bytes == 0,
+                      "invalid context is rejected before Lua state creation");
+            }
+        }
+        for (double ScriptContext::*field : {&ScriptContext::layer_height,
+                &ScriptContext::line_width, &ScriptContext::spacing}) {
+            c = context(); c.*field = 0;
+            check(runtime.execute(good, c).diagnostic.error == ScriptError::InvalidContext,
+                  "nonpositive physical dimension rejected");
+        }
+        for (double bad_density : {-0.001, 1.001}) {
+            c = context(); c.density = bad_density;
+            check(runtime.execute(good, c).diagnostic.error == ScriptError::InvalidContext,
+                  "density must be a fraction");
+        }
+    }
+    {
+        // Explicit integer arithmetic can be seeded without an ambient RNG.
+        ScriptRuntime runtime;
+        auto c = context();
+        c.seed = 123456789u;
+        constexpr const char *seeded =
+            "function generate(ctx,out) local s=ctx.seed "
+            "for i=1,32 do s=(1664525*s+1013904223)&0xffffffff "
+            "out:point(i,s%1024) end end";
+        const auto first = runtime.execute(seeded, c);
+        check(first.ok(), "seeded integer pattern runs within sandbox");
+        for (int i = 0; i < 8; ++i) {
+            const auto repeated = runtime.execute(seeded, c);
+            check(repeated.ok() && repeated.points.size() == first.points.size(),
+                  "seeded pattern repeats in a fresh VM");
+            check(std::memcmp(first.points.data(), repeated.points.data(),
+                              first.points.size() * sizeof(ScriptPoint)) == 0,
+                  "seeded output bytes reproduce on this build");
+        }
+        ++c.seed;
+        const auto other = runtime.execute(seeded, c);
+        check(other.ok() && other.points.size() == first.points.size(),
+              "different seed remains valid");
+        check(other.points.front().y != first.points.front().y,
+              "explicit seed affects output");
+    }
+    {
+        ScriptRuntime runtime;
+        auto c = context();
+        c.max_x = 2; c.max_y = 1; c.resolution = 0.125;
+        constexpr const char *cover =
+            "function generate(ctx,out) assert(ctx.max_x==2 and ctx.max_y==1) "
+            "assert(ctx.output_bounds==nil) out:point(0,0) out:point(3,3) end";
+        check(runtime.execute(cover, c).diagnostic.error == ScriptError::Coordinate,
+              "original coordinate guard remains strict by default");
+        c.output_bounds = ScriptOutputBounds{0, 0, 3, 3};
+        check(runtime.execute(cover, c).ok(),
+              "trusted covering bounds do not change script-visible requested bounds");
+        check(runtime.execute(
+            "function generate(ctx,out) out:point(0,0) out:point(3.001,3) end", c)
+            .diagnostic.error == ScriptError::Coordinate, "trusted envelope is strict");
+        for (const auto &bounds : {ScriptOutputBounds{0, 0, 1, 3},
+                ScriptOutputBounds{1, 0, 3, 3}, ScriptOutputBounds{0, 0, 1.e10, 3},
+                ScriptOutputBounds{0, 0, std::numeric_limits<double>::infinity(), 3}}) {
+            c.output_bounds = bounds;
+            const auto r = runtime.execute(cover, c);
+            check(r.diagnostic.error == ScriptError::InvalidContext,
+                  "invalid covering envelope is rejected before Lua execution");
+            check(r.statistics.vm_peak_retained_bytes == 0, "invalid envelope allocates no VM");
+        }
+    }
+    {
+        for (std::uint32_t interval : {1u, 7u, 128u, 1024u}) {
+            ScriptLimits l;
+            l.instructions = 2051;
+            l.hook_interval = interval;
+            const auto r = run(
+                "function generate(ctx,out) out:point(0,0) out:point(1,1) while true do end end", l);
+            check(r.diagnostic.error == ScriptError::InstructionBudget,
+                  "unaligned terminal instruction budget is enforced");
+            check(r.statistics.instructions_charged == l.instructions && r.points.empty(),
+                  "instruction ceiling is exact and partial points are rolled back");
+        }
+        const auto r = run(
+            "function generate(ctx,out) out:point(0,0) out:point(1,1) "
+            "error('bad\\0\\27[31m\\nmessage') end");
+        check(!r.ok() && r.points.empty(), "diagnostic failure is atomic");
+        bool printable = true;
+        for (std::size_t i = 0; i < r.diagnostic.size; ++i) {
+            const auto ch = static_cast<unsigned char>(r.diagnostic.message[i]);
+            printable = printable && ch >= 0x20 && ch != 0x7f;
+        }
+        check(printable && std::strlen(r.diagnostic.message.data()) == r.diagnostic.size,
+              "script diagnostics cannot inject terminal control or embedded NUL");
     }
     std::printf("PP-005 production runtime: %d assertions passed\n",cases);
     return 0;

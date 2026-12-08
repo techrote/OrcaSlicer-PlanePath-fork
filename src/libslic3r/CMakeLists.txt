@@ -173,6 +173,8 @@ set(lisbslic3r_sources
     Fill/FillLine.hpp
     Fill/FillPlanePath.cpp
     Fill/FillPlanePath.hpp
+    Script/PatternRegistry.hpp
+    Script/PatternRegistry.cpp
     Fill/FillRectilinear.cpp
     Fill/FillRectilinear.hpp
     Fill/FillTpmsD.cpp
@@ -580,6 +582,10 @@ add_library(libslic3r STATIC ${lisbslic3r_sources}
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
 # PP-005: one reusable production sandbox implementation; no UI or geometry
 # adapter is exposed before PP-006/007. Lua stays private to this target.
+include("${PROJECT_SOURCE_DIR}/../../cmake/PlanePathPackages.cmake")
+planepath_embed_packages("${CMAKE_CURRENT_BINARY_DIR}/PlanePathBuiltinPackages.hpp" "${PROJECT_SOURCE_DIR}/../..")
+target_include_directories(libslic3r PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
 add_library(planepath_script_runtime STATIC
     Script/ScriptRuntime.hpp
     Script/ScriptRuntime.cpp)
