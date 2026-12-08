@@ -254,6 +254,31 @@ void context_checks()
           "cover bounds preserve translated local origin");
     context.max_x=std::numeric_limits<double>::infinity();
     rejects([&]{prepare_pattern_context(*package,context);},"nonfinite requested domain rejected");
+    for (const auto &domain : {std::pair<const char*,double>{"power2_square",2.0},
+                              std::pair<const char*,double>{"power3_square",3.0}}) {
+        auto tiny_manifest=manifest();
+        tiny_manifest["domain"]=domain.first;
+        const auto tiny=PatternRegistry::parse_package(tiny_manifest.dump(),source);
+        for(double span : {0.0,1.e-6,0.25}) {
+            ScriptContext small;
+            small.min_x=5; small.min_y=-3;
+            small.max_x=small.min_x+span; small.max_y=small.min_y+span;
+            prepare_pattern_context(*tiny,small);
+            check(small.output_bounds &&
+                  small.output_bounds->max_x==small.min_x+domain.second-1 &&
+                  small.output_bounds->max_y==small.min_y+domain.second-1,
+                  "tiny covering domains retain the minimum native radix");
+            check(small.max_x==5+span && small.max_y==-3+span,
+                  "tiny domain guard does not alter requested bounds");
+#ifdef PLANEPATH_REGISTRY_RUNTIME
+            const auto covering="function generate(ctx,out) out:point(ctx.min_x,ctx.min_y) "
+                "out:point(ctx.min_x+"+std::to_string(domain.second-1)+
+                ",ctx.min_y+"+std::to_string(domain.second-1)+") end";
+            check(ScriptRuntime{}.execute(covering,small).ok(),
+                  "minimum-radix cover passes the production coordinate guard");
+#endif
+        }
+    }
 }
 
 void concurrent_snapshots()
