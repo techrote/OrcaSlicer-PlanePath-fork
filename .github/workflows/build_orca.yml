@@ -500,6 +500,18 @@ jobs:
         run: |
           cpack -G NSIS
 
+      # PlanePath: bind the installed evaluator to its actual build source and
+      # provide an isolated profile directory. This does not publish a release.
+      - name: Attach PlanePath Windows evaluator identity and examples
+        if: runner.os == 'Windows' && github.repository == 'techrote/OrcaSlicer-PlanePath-fork'
+        shell: pwsh
+        env:
+          PLANEPATH_ARCH: ${{ inputs.arch }}
+        run: |
+          python scripts/planepath/package-evaluator.py --source . --package "$env:BUILD_DIR/OrcaSlicer" --expected-source "${{ github.sha }}"
+          & "$env:BUILD_DIR/OrcaSlicer/Verify-Evaluator.ps1"
+          if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Pack app
         if: runner.os == 'Windows'
         working-directory: ${{ github.workspace }}/${{ env.BUILD_DIR }}

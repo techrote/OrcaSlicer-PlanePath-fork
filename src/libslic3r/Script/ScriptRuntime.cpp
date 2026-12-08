@@ -27,6 +27,7 @@ struct Frame {
     const ScriptLimits *limits;
     const std::atomic<bool> *cancel;
     ScriptResult *result;
+    ScriptCancellation cancellation;
     ScriptError terminal = ScriptError::None;
     std::size_t retained = 0;
     std::size_t peak_retained = 0;
@@ -45,7 +46,8 @@ bool stopped(Frame &f) noexcept
 {
     if (f.terminal != ScriptError::None)
         return true;
-    if (f.cancel && f.cancel->load(std::memory_order_relaxed)) {
+    if ((f.cancel && f.cancel->load(std::memory_order_relaxed)) ||
+        (f.cancellation.poll && f.cancellation.poll(f.cancellation.user))) {
         f.terminal = ScriptError::Cancelled;
         return true;
     }
@@ -518,7 +520,8 @@ bool valid_limits(const ScriptLimits &l) noexcept
 ScriptResult ScriptRuntime::execute(std::string_view source,
                                     const ScriptContext &context,
                                     const ScriptLimits &limits,
-                                    const std::atomic<bool> *cancel) const noexcept
+                                    const std::atomic<bool> *cancel,
+                                    ScriptCancellation cancellation) const noexcept
 {
     ScriptResult result;
     if (!valid_limits(limits) || !valid_context(context)) {
@@ -535,7 +538,7 @@ ScriptResult ScriptRuntime::execute(std::string_view source,
                        0, message, std::strlen(message), limits.diagnostic_bytes);
         return result;
     }
-    Frame f{&context, &limits, cancel, &result};
+    Frame f{&context, &limits, cancel, &result, cancellation};
     if (stopped(f)) {
         const char *message = "cancelled before Lua state creation";
         set_diagnostic(result, f.terminal, ScriptPhase::Validate,

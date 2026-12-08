@@ -1,6 +1,13 @@
 #include "PatternRegistry.hpp"
 #include <openssl/evp.h>
 #include <algorithm>
+#include <atomic>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -16,7 +23,9 @@ constexpr std::size_t max_packages = 256;
 
 [[noreturn]] void invalid(const std::string &message)
 {
-    throw std::invalid_argument("PlanePath: " + message);
+    std::string safe = message.substr(0, 384);
+    for (char &byte : safe) if (static_cast<unsigned char>(byte) < 32 || byte == 127) byte = ' ';
+    throw std::invalid_argument("PlanePath: " + safe);
 }
 
 bool identifier(const std::string &value, std::size_t limit, bool dotted)
@@ -177,7 +186,7 @@ std::shared_ptr<const PatternDescriptor> PatternRegistry::parse_package(const st
     for (const auto &parameter : result->parameters) {
         keys(parameter, {"name","type","label","description","default","min","max","step","values"});
         const auto name = text_field(parameter, "name", 64);
-        if (!identifier(name, 64, false) || !names.insert(name).second) invalid("invalid or duplicate parameter name");
+        if (!identifier(name, 64, false) || (name.front() >= '0' && name.front() <= '9') || !names.insert(name).second) invalid("invalid or duplicate parameter name");
         (void)text_field(parameter, "label", 128, false);
         (void)text_field(parameter, "description", 1024, false);
         const auto type = text_field(parameter, "type", 16);
@@ -192,7 +201,7 @@ std::shared_ptr<const PatternDescriptor> PatternRegistry::parse_package(const st
                 invalid("enum requires 1..32 choices");
             std::set<std::string> choices;
             for (const auto &choice : parameter.at("values"))
-                if (!choice.is_string() || !identifier(choice.get<std::string>(), 64, true) || !choices.insert(choice.get<std::string>()).second)
+                if (!choice.is_string() || !identifier(choice.get<std::string>(), 64, true) || choice.get<std::string>().find('.') != std::string::npos || !choices.insert(choice.get<std::string>()).second)
                     invalid("invalid or duplicate enum choice");
         } else if (type != "boolean") invalid("unsupported parameter type");
         validate_parameter(parameter, parameter.at("default"));
@@ -356,19 +365,41 @@ void PatternRegistry::save_user_package(const PatternDescriptor &package, const 
     if (package.builtin) invalid("built-ins are already packaged with OrcaSlicer");
     std::filesystem::create_directories(directory);
     if (std::filesystem::is_symlink(directory)) invalid("installed directory cannot be a symlink");
-    const auto destination = directory / (package.id+".json"), temporary = directory / (package.id+".tmp");
-    if (std::filesystem::is_symlink(destination) || std::filesystem::is_symlink(temporary)) invalid("installed file cannot be a symlink");
-    const Json envelope{{"manifest",Json::parse(package.canonical_manifest)},{"source",package.source},{"selection",package.selection()}};
-    {
-        std::ofstream file(temporary, std::ios::binary|std::ios::trunc);
-        const auto bytes = envelope.dump(2)+"\n";
-        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        file.close();
-        if (!file) invalid("cannot save installed package");
+    // A unique directory is an exclusive staging claim, including across
+    // processes. No predictable temporary file can alias another writer.
+    static std::atomic<std::uint64_t> serial{0};
+    std::filesystem::path stage;
+    for (unsigned int attempt = 0; attempt < 1024; ++attempt) {
+        stage = directory / (".stage-" + package.id + "-" + std::to_string(serial.fetch_add(1)));
+        if (std::filesystem::create_directory(stage)) break;
+        stage.clear();
     }
-    // The explicit authoring operation owns replacement; active snapshots keep
-    // their old immutable bytes. Temporary data is complete before replacement.
-    if (std::filesystem::exists(destination)) std::filesystem::remove(destination);
-    std::filesystem::rename(temporary,destination);
+    if (stage.empty()) invalid("cannot reserve a package staging directory");
+    const auto destination = directory / (package.id+".json"), temporary = stage / "package.json";
+    try {
+        if (std::filesystem::is_symlink(destination)) invalid("installed file cannot be a symlink");
+        const Json envelope{{"manifest",Json::parse(package.canonical_manifest)},{"source",package.source},{"selection",package.selection()}};
+        {
+            std::ofstream file(temporary, std::ios::binary|std::ios::trunc);
+            const auto bytes = envelope.dump(2)+"\n";
+            file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            file.close();
+            if (!file) invalid("cannot save installed package");
+        }
+#ifdef _WIN32
+        if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            invalid("cannot atomically replace installed package");
+#else
+        std::error_code error;
+        std::filesystem::rename(temporary, destination, error);
+        if (error) invalid("cannot atomically replace installed package");
+#endif
+        std::error_code cleanup;
+        std::filesystem::remove(stage, cleanup);
+    } catch (...) {
+        std::error_code cleanup;
+        std::filesystem::remove_all(stage, cleanup);
+        throw;
+    }
 }
 } // namespace Slic3r::PlanePath

@@ -1,0 +1,98 @@
+name: PlanePath programmable pattern qualification
+
+on:
+  push:
+    branches:
+      - 'renaissance/programmable-patterns-001'
+      - 'renaissance/programmable-manufacturing-001'
+    paths:
+      - 'resources/planepath/**'
+      - 'scripts/planepath/pattern-tests/**'
+      - 'src/libslic3r/Script/**'
+      - 'src/libslic3r/Fill/FillPlanePath.cpp'
+      - 'deps/Lua/**'
+      - '.github/workflows/planepath_patterns.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'resources/planepath/**'
+      - 'scripts/planepath/pattern-tests/**'
+      - 'src/libslic3r/Script/**'
+      - 'src/libslic3r/Fill/FillPlanePath.cpp'
+      - 'deps/Lua/**'
+      - '.github/workflows/planepath_patterns.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: planepath-patterns-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  patterns:
+    name: Raw patterns (${{ matrix.os }}, sanitizers ${{ matrix.sanitize }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            sanitize: 'OFF'
+          - os: windows-latest
+            sanitize: 'OFF'
+          - os: ubuntu-24.04
+            sanitize: 'ON'
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - name: Build exact pinned patched Lua
+        shell: pwsh
+        run: |
+          cmake -S deps -B .pp-pattern-deps -DSLIC3R_CAD=OFF -DPLANEPATH_LUA_ONLY=ON -DCMAKE_INSTALL_LIBDIR=lib -DPLANEPATH_LUA_SANITIZE=${{ matrix.sanitize }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build .pp-pattern-deps --target dep_Lua --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build production-runtime pattern harness
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:GITHUB_WORKSPACE '.pp-pattern-deps/OrcaSlicer_dep/usr/local'
+          cmake -S scripts/planepath/pattern-tests -B .pp-patterns -DCMAKE_BUILD_TYPE=Release -DPLANEPATH_LUA_PREFIX="$prefix" -DPLANEPATH_SANITIZE=${{ matrix.sanitize }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build .pp-patterns --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Execute native parity and pattern geometry tests
+        shell: pwsh
+        run: |
+          ctest --test-dir .pp-patterns -C Release --verbose --output-log pattern-tests.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Record source identity
+        if: always()
+        shell: pwsh
+        run: |
+          $record = @{
+            source_commit = (git rev-parse HEAD)
+            source_tree = (git rev-parse 'HEAD^{tree}')
+            lua_revision = '5.5.1-pp1'
+            runner_os = $env:RUNNER_OS
+            sanitizers = '${{ matrix.sanitize }}'
+          }
+          $record | ConvertTo-Json | Set-Content -Encoding utf8 pattern-source.json
+      - name: Preserve qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: planepath-patterns-${{ runner.os }}-${{ matrix.sanitize }}-${{ github.sha }}
+          path: |
+            pattern-source.json
+            pattern-tests.log
+            .pp-patterns/Testing/Temporary/LastTest.log
+            .pp-patterns/native_hilbert.inc
+          if-no-files-found: error
+          include-hidden-files: true

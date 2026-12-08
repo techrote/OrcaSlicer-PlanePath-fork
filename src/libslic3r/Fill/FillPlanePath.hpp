@@ -2,12 +2,17 @@
 #define slic3r_FillPlanePath_hpp_
 
 #include <map>
+#include <memory>
 
 #include "../libslic3r.h"
 
 #include "FillBase.hpp"
 
 namespace Slic3r {
+
+class PrintBase;
+struct FillPatternTraits;
+namespace PlanePath { struct ResolvedPattern; }
 
 // The original Perl code used path generators from Math::PlanePath library:
 // http://user42.tuxfamily.org/math-planepath/
@@ -22,6 +27,7 @@ public:
     Points&& result() { return std::move(m_out); }
     virtual bool    clips() const { return false; }
     // The output grid the generated points are snapped to.
+    double          scale_out() const noexcept { return m_scale_out; }
     const Point     scaled(const Vec2d& fpt) const { return { coord_t(floor(fpt.x() * m_scale_out + 0.5)), coord_t(floor(fpt.y() * m_scale_out + 0.5)) }; }
 
 protected:
@@ -49,6 +55,7 @@ protected:
 
     float _layer_angle(size_t idx) const override { return 0.f; }
     virtual bool centered() const = 0;
+    virtual bool preserve_source_order() const { return false; }
 
     friend class InfillPolylineClipper;
     
@@ -58,6 +65,30 @@ protected:
     {
         this->generate(min_x, min_y, max_x, max_y, resolution, output);
     }
+};
+
+// Configured before any capability is queried; raw Lua output enters the same
+// concrete output/Clipper path used by native PlanePath generators.
+class FillScriptedPlanePath : public FillPlanePath
+{
+public:
+    Fill *clone() const override { return new FillScriptedPlanePath(*this); }
+    void configure(PlanePath::ResolvedPattern invocation, const PrintBase *print = nullptr);
+    const FillPatternTraits &traits() const;
+    bool no_sort() const override;
+    bool is_self_crossing() override;
+
+protected:
+    bool centered() const override;
+    bool preserve_source_order() const override;
+    void generate(coord_t min_x, coord_t min_y, coord_t max_x, coord_t max_y,
+                  double resolution, InfillPolylineOutput &output) override;
+    void generate(coord_t min_x, coord_t min_y, coord_t max_x, coord_t max_y,
+                  double resolution, const FillParams &params, InfillPolylineOutput &output) override;
+
+private:
+    std::shared_ptr<const PlanePath::ResolvedPattern> m_invocation;
+    const PrintBase *m_print = nullptr;
 };
 
 class FillArchimedeanChords : public FillPlanePath

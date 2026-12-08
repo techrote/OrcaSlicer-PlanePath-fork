@@ -5,6 +5,10 @@
 #include "FillCornerSmoothing.hpp"
 #include "FillPlanePath.hpp"
 #include "FillPatternTraits.hpp"
+#include "../Script/PatternRegistry.hpp"
+#include "../PrintBase.hpp"
+#include "../Exception.hpp"
+#include <limits>
 
 namespace Slic3r {
 
@@ -135,7 +139,12 @@ void FillPlanePath::_fill_surface_single(
         polylines = intersection_pl(std::move(polylines), expolygon);
         if (!polylines.empty()) {
             Polylines chained;
-            if (params.dont_connect() || params.density > 0.5) {
+            if (this->preserve_source_order()) {
+                // Preserve the script's directed traversal after polygon clipping,
+                // even at reduced top/bottom density. No manufactured join across voids.
+                restore_source_path_order(polyline, polylines);
+                chained = std::move(polylines);
+            } else if (params.dont_connect() || params.density > 0.5) {
                 // ORCA: special flag for flow rate calibration. The chords chained ahead of the
                 // inside-out center spiral collide with it in opposing directions, raising a
                 // tactile lip that the calibration reads. Only applies while the fill order is
@@ -190,6 +199,125 @@ void FillPlanePath::_fill_surface_single(
             append(polylines_out, std::move(chained));
         }
     }
+}
+
+
+void FillScriptedPlanePath::configure(PlanePath::ResolvedPattern invocation, const PrintBase *print)
+{
+    if (!invocation.package)
+        throw SlicingError("Scripted PlanePath package is unresolved");
+    m_invocation = std::make_shared<const PlanePath::ResolvedPattern>(std::move(invocation));
+    m_print = print;
+}
+
+const FillPatternTraits &FillScriptedPlanePath::traits() const
+{
+    if (!m_invocation)
+        throw SlicingError("Scripted PlanePath package is unresolved");
+    return m_invocation->package->traits;
+}
+
+bool FillScriptedPlanePath::no_sort() const { return traits().collection_no_sort; }
+bool FillScriptedPlanePath::is_self_crossing() { return traits().self_crossing; }
+bool FillScriptedPlanePath::centered() const { return traits().plane_path_origin == PlanePathOrigin::Centered; }
+bool FillScriptedPlanePath::preserve_source_order() const
+{
+    (void)traits();
+    return m_invocation->package->preserve_source_order;
+}
+
+void FillScriptedPlanePath::generate(coord_t min_x, coord_t min_y, coord_t max_x, coord_t max_y,
+                                    double resolution, InfillPolylineOutput &output)
+{
+    FillParams params;
+    params.density = 1.0f;
+    params.layer_height = 0.2;
+    // Raw-generator tests supply no Flow. The geometry-only overload uses
+    // explicit representative metadata; production uses the FillParams overload.
+    generate(min_x, min_y, max_x, max_y, resolution, params, output);
+}
+
+void FillScriptedPlanePath::generate(coord_t min_x, coord_t min_y, coord_t max_x, coord_t max_y,
+                                    double resolution, const FillParams &params, InfillPolylineOutput &output)
+{
+    (void)traits();
+    if (m_print && m_print->canceled()) throw CanceledException();
+    PlanePath::ScriptContext context;
+    context.min_x = double(min_x); context.min_y = double(min_y);
+    context.max_x = double(max_x); context.max_y = double(max_y);
+    context.resolution = resolution;
+    if (layer_id > std::numeric_limits<std::uint32_t>::max())
+        throw SlicingError("Scripted PlanePath layer index is excessive");
+    context.layer_index = static_cast<std::uint32_t>(layer_id);
+    context.layer_z = z;
+    context.layer_height = params.layer_height > 0 ? params.layer_height : 0.2;
+    context.spacing = spacing > 0 ? spacing : 0.45;
+    context.line_width = params.flow.width() > 0 ? params.flow.width() : context.spacing;
+    context.density = params.density;
+    context.angle = angle;
+    context.surface = params.extrusion_role == erTopSolidInfill ? PlanePath::ScriptSurface::Top :
+                      params.extrusion_role == erBottomSurface ? PlanePath::ScriptSurface::Bottom :
+                      PlanePath::ScriptSurface::InternalSolid;
+    m_invocation->apply_parameters(context);
+    // The optional declared integer seed is serialized among the parameters.
+    if (m_invocation->values.contains("seed")) {
+        const auto &seed = m_invocation->values.at("seed");
+        if (!seed.is_number() || seed.get<double>() < 0 || seed.get<double>() > 4294967295.0 ||
+            std::floor(seed.get<double>()) != seed.get<double>())
+            throw SlicingError("Scripted PlanePath seed must be an unsigned 32-bit integer");
+        context.seed = static_cast<std::uint32_t>(seed.get<double>());
+    }
+    try { PlanePath::prepare_pattern_context(*m_invocation->package, context); }
+    catch (const std::exception &error) { throw SlicingError(error.what()); }
+    PlanePath::ScriptCancellation cancellation;
+    cancellation.user = m_print;
+    cancellation.poll = [](const void *user) noexcept {
+        return user && static_cast<const PrintBase *>(user)->canceled();
+    };
+    const auto result = PlanePath::ScriptRuntime().execute(m_invocation->package->source, context, {}, nullptr, cancellation);
+    if (result.diagnostic.error == PlanePath::ScriptError::Cancelled || (m_print && m_print->canceled()))
+        throw CanceledException();
+    if (!result.ok())
+        throw SlicingError("PlanePath " + m_invocation->package->selection() + ": " +
+                           std::string(result.diagnostic.message.data(), result.diagnostic.size));
+
+    // Validate all scaled points before any emission. Rounding matches the native
+    // output, while the strict bound avoids conversion overflow on MSVC as well.
+    const double scale = output.scale_out();
+    if (!std::isfinite(scale) || scale <= 0)
+        throw SlicingError("Scripted PlanePath output scale is invalid");
+    const long double low = static_cast<long double>(std::numeric_limits<coord_t>::lowest());
+    const long double high = static_cast<long double>(std::numeric_limits<coord_t>::max());
+    Point previous;
+    bool have_previous = false;
+    std::size_t usable = 0;
+    for (const auto &point : result.points) {
+        const long double x = std::floor(static_cast<long double>(point.x) * scale + 0.5L);
+        const long double y = std::floor(static_cast<long double>(point.y) * scale + 0.5L);
+        if (!std::isfinite(x) || !std::isfinite(y) || x <= low || x >= high || y <= low || y >= high)
+            throw SlicingError("Scripted PlanePath coordinate exceeds Orca's scaled range");
+        const Point snapped = output.scaled(Vec2d(point.x, point.y));
+        if (!have_previous || snapped != previous) { ++usable; previous = snapped; have_previous = true; }
+    }
+    if (usable < 2)
+        throw SlicingError("Scripted PlanePath produced fewer than two usable points for a nonempty fill");
+
+    // add_point is nonvirtual: retain concrete InfillPolylineClipper dispatch.
+    // Solid scripts deliberately do not inherit sparse-only smoothing state.
+    auto emit = [&](auto &out) {
+        bool have_point = false;
+        Point last;
+        for (const auto &point : result.points) {
+            const Vec2d value(point.x, point.y);
+            const Point snapped = output.scaled(value);
+            if (!have_point || snapped != last) {
+                out.add_point(value);
+                last = snapped; have_point = true;
+            }
+        }
+    };
+    if (output.clips()) emit(static_cast<InfillPolylineClipper &>(output));
+    else emit(output);
 }
 
 bool FillArchimedeanChords::centered() const

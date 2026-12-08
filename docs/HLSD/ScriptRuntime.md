@@ -19,7 +19,7 @@ packaged under `resources/licenses/` as well as the dependency prefix.
 
 ## Invocation contract
 
-`execute(source, context, limits, cancel)` borrows immutable inputs for the
+`execute(source, context, limits, cancel, cancellation)` borrows immutable inputs for the
 duration of its synchronous call. Source is 1–65536 bytes by default,
 text-only, with no embedded NUL and no binary signature. The script may define
 `function generate(ctx, out)` and use the following allowlist:
@@ -93,6 +93,15 @@ The VM memory ceiling accounts for alignment-safe host allocation headers, and
 shrink-without-reallocation retains its full previously reserved charge.
 Allocation failures do not alter the original pointer/accounting. VM state
 destruction is checked for zero retained allocations and live blocks.
+
+The optional fifth argument is a trusted host-only `ScriptCancellation` binding:
+a borrowed opaque user pointer and a bounded, nonblocking `noexcept` polling
+function. It lets the fill adapter read the live print cancellation state
+without a watcher thread or a stale copied flag. Both this poll and the
+existing optional atomic flag are checked before state creation, between
+protected stages, at instruction hooks and on native operations. Lua receives
+neither the pointer nor the callback. The caller keeps the binding alive until
+the synchronous call returns.
 
 Lua instruction hooks cannot preempt arbitrary native code. The allowlisted
 native operations above are bounded, check cancellation, and charge work.

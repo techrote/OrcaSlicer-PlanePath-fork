@@ -6,6 +6,7 @@
 #include "Config.hpp"
 #include "Exception.hpp"
 #include "Print.hpp"
+#include "Script/PatternRegistry.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
 #include "ClipperUtils.hpp"
@@ -2705,6 +2706,23 @@ std::map<ObjectID, unsigned int> getObjectExtruderMap(const Print& print) {
 // Slicing process, running at a background thread.
 void Print::process(long long *time_cost_with_cache, bool use_cache)
 {
+    // Installed packages were explicitly imported locally. Projects contain
+    // pinned identities, never source. Native jobs avoid registry/file work.
+    bool scripted = false;
+    for (const PrintRegion *region : m_print_regions) {
+        const auto &config = region->config();
+        scripted = scripted || config.top_surface_pattern == ipScriptedPlanePath ||
+                   config.bottom_surface_pattern == ipScriptedPlanePath ||
+                   config.internal_solid_infill_pattern == ipScriptedPlanePath;
+    }
+    if (scripted) {
+        try {
+            auto &registry = PlanePath::PatternRegistry::instance();
+            if (!Slic3r::data_dir().empty())
+                registry.load_user_directory(std::filesystem::path(Slic3r::data_dir()) / "planepath" / "installed");
+            m_planepath_snapshot = registry.snapshot();
+        } catch (const std::exception &error) { throw SlicingError(error.what()); }
+    } else m_planepath_snapshot.reset();
     long long start_time = 0, end_time = 0;
     if (time_cost_with_cache)
         *time_cost_with_cache = 0;

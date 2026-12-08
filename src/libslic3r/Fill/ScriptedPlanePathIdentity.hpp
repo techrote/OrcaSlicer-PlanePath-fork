@@ -3,6 +3,7 @@
 // PP-004: identity only; no Lua/registry, no invented package-specific traits.
 #include "../PrintConfig.hpp"
 #include "../Exception.hpp"
+#include "../Script/PatternRegistry.hpp"
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
@@ -33,7 +34,7 @@ inline std::string canonical_scripted_plane_path_params(const std::string &raw)
     if (raw.size() > limit)
         throw std::invalid_argument("JSON parameters exceed 64 KiB");
     try {
-        const nlohmann::json value = nlohmann::json::parse(raw);
+        const nlohmann::json value = PlanePath::parse_pattern_json(raw, limit);
         if (!value.is_object())
             throw std::invalid_argument("Script parameters must be a JSON object");
         const std::string canonical = value.dump();
