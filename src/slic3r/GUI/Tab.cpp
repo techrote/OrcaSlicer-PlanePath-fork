@@ -2767,6 +2767,14 @@ void TabPrint::build()
                     PlanePathPatternDialog dialog(this, m_config->opt_string(id_key),
                                                   m_config->opt_string(params_key), surface);
                     if (dialog.ShowModal() != wxID_OK) return;
+                    if (m_config->opt_string(id_key) == dialog.selection() &&
+                        m_config->opt_string(params_key) == dialog.parameters())
+                        return;
+                    // Keep the package and its parameter schema in one undo step
+                    // when model or plate overrides dispatch two change handlers.
+                    std::unique_ptr<Plater::SingleSnapshot> snapshot;
+                    if (auto *plater = wxGetApp().plater())
+                        snapshot = std::make_unique<Plater::SingleSnapshot>(plater);
                     SuppressBackgroundProcessingUpdate suppress_update;
                     m_config->set_key_value(id_key, new ConfigOptionString(dialog.selection()));
                     m_config->set_key_value(params_key, new ConfigOptionString(dialog.parameters()));
