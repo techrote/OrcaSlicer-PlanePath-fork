@@ -17,8 +17,13 @@ jobs:
         include:
           - source: cumulative
             commit: 501bf9cb7a2cc2854addc42407cc134ff57fa6c9
-          - source: pp005-donor
-            commit: 9069ef07c765e914005d20e1330b83e649bbff4d
+            isolate: none
+          - source: before-cancellation
+            commit: 602bb094c6dc3a46aa90e9647ffc07bdb7c7972d
+            isolate: none
+          - source: isolated-cancellation
+            commit: 501bf9cb7a2cc2854addc42407cc134ff57fa6c9
+            isolate: stopped
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,9 +35,38 @@ jobs:
           from pathlib import Path
           test = Path('scripts/planepath/lua-runtime-tests/main.cpp')
           text = test.read_text()
-          text = text.replace('#include <atomic>', '#include <atomic>\n#include <csignal>')
+          text = text.replace('#include <atomic>', r'''#include <atomic>
+          #include <csignal>
+          #include <cstdio>
+          #include <exception>
+          #define NOMINMAX
+          #include <windows.h>
+          #include <dbghelp.h>
+          #pragma comment(lib, "Dbghelp.lib")
+          static void forensic_stack(const char *reason) {
+              std::fprintf(stderr, "FORENSIC STACK: %s\n", reason);
+              HANDLE process = GetCurrentProcess();
+              SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
+              SymInitialize(process, nullptr, TRUE);
+              void *frames[48];
+              const USHORT count = CaptureStackBackTrace(0, 48, frames, nullptr);
+              alignas(SYMBOL_INFO) char storage[sizeof(SYMBOL_INFO) + 256] = {};
+              auto *symbol = reinterpret_cast<SYMBOL_INFO *>(storage);
+              symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+              symbol->MaxNameLen = 255;
+              for (USHORT i = 0; i < count; ++i) {
+                  DWORD64 displacement = 0;
+                  if (SymFromAddr(process, reinterpret_cast<DWORD64>(frames[i]), &displacement, symbol))
+                      std::fprintf(stderr, "FRAME %u %s + %llu\n", i, symbol->Name, static_cast<unsigned long long>(displacement));
+                  else
+                      std::fprintf(stderr, "FRAME %u address=%p\n", i, frames[i]);
+              }
+              std::fflush(stderr);
+          }
+          ''')
           text = text.replace('    ++cases;', '    ++cases;\n    std::fprintf(stderr, "CHECK %d %s: %s\\n", cases, ok ? "PASS" : "FAIL", reason);\n    std::fflush(stderr);', 1)
-          text = text.replace('int main()\n{', 'int main()\n{\n    std::signal(SIGABRT, [](int) { std::fprintf(stderr, "FORENSIC: SIGABRT was raised\\n"); std::fflush(stderr); });', 1)
+          text = text.replace('int main()\n{', 'int main()\n{\n    std::signal(SIGABRT, [](int) { forensic_stack("SIGABRT"); });', 1)
+          text = text.replace('int main()\n{', 'int main()\n{\n    std::set_terminate([] { forensic_stack("std::terminate"); std::abort(); });', 1)
           test.write_text(text)
           runtime = Path('src/libslic3r/Script/ScriptRuntime.cpp')
           text = runtime.read_text()
@@ -50,6 +84,8 @@ jobs:
                           return 0;
                       });
           ''', 1)
+          if '${{ matrix.isolate }}' == 'stopped':
+              text = text.replace('bool stopped(Frame &f) noexcept', '__declspec(noinline) bool stopped(Frame &f) noexcept', 1)
           runtime.write_text(text)
       - name: Build pinned Lua and runtime
         shell: pwsh
@@ -60,7 +96,7 @@ jobs:
           cmake --build .diagnostic-deps --target dep_Lua --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $prefix = Join-Path $env:GITHUB_WORKSPACE '.diagnostic-deps/OrcaSlicer_dep/usr/local'
-          cmake -S scripts/planepath/lua-runtime-tests -B .diagnostic-runtime -DPLANEPATH_LUA_PREFIX="$prefix"
+          cmake -S scripts/planepath/lua-runtime-tests -B .diagnostic-runtime -DPLANEPATH_LUA_PREFIX="$prefix" -DCMAKE_CXX_FLAGS="/Zi" -DCMAKE_EXE_LINKER_FLAGS="/DEBUG"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build .diagnostic-runtime --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
