@@ -161,3 +161,30 @@ TEST_CASE("Seed schemas reject incompatible types and negative bounds", "[Patter
     definition["parameters"][0]["min"] = 0;
     CHECK_NOTHROW(PatternRegistry::parse_package(definition.dump(), source_one));
 }
+
+TEST_CASE("An excessive serialized envelope cannot replace a reloadable package", "[PatternPackagePersistence][ScriptedPlanePath]")
+{
+    ScopedTemporaryDir temporary("planepath-package");
+    const auto directory = std::filesystem::u8path(temporary.string());
+    PatternRegistry registry;
+    const auto old = registry.install_and_save(manifest(), source_one, directory);
+    const auto before = registry.snapshot();
+    // Lua comments may contain control bytes; JSON escaping makes their stored
+    // representation much larger than the bounded source itself.
+    const std::string source = "--" + std::string(50000, '\x01') + "\n" + source_two;
+    REQUIRE(source.size() < 65536);
+    const auto next_manifest = manifest("org.planepath.persistence", "1.1.0");
+    REQUIRE_NOTHROW(PatternRegistry::parse_package(next_manifest, source));
+    CHECK_THROWS(registry.install_and_save(next_manifest, source, directory, true));
+    CHECK(registry.snapshot() == before);
+
+    PatternRegistry reader;
+    reader.load_user_directory(directory);
+    CHECK(reader.snapshot()->resolve(old->selection(), "{}").package->source == source_one);
+    std::size_t files = 0;
+    for (const auto &entry : std::filesystem::directory_iterator(directory)) {
+        REQUIRE(entry.is_regular_file());
+        ++files;
+    }
+    CHECK(files == 1);
+}
