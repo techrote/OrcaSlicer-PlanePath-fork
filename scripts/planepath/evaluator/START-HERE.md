@@ -37,9 +37,10 @@ package snapshot. **Reload installed** reads the installed package directory
 again; opening a project never imports executable source.
 
 The saved parameter form and JSON describe the same invocation. If a package
-declares an integer `seed` parameter, its saved value initializes the deterministic
-random generator in both the sample preview and slicing. Sample dimensions and
-layer index only control the geometric sample. Use the normal slicer Preview to
+declares an integer `seed` parameter, its saved value sets `ctx.seed` identically
+in the sample preview and slicing. Seeded packages derive their repeatable
+sequence from that explicit value. Sample dimensions and layer index only
+control the geometric sample. Use the normal slicer Preview to
 inspect paths produced for the actual model and layer settings.
 
 ## Source and artifact identity

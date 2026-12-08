@@ -252,7 +252,7 @@ ResolvedPattern PatternRegistrySnapshot::resolve(const std::string &selection, c
 
 void ResolvedPattern::apply_parameters(ScriptContext &context) const
 {
-    // The declared seed is shared by the saved parameter set and the host RNG.
+    // Set the explicit deterministic ctx.seed value from the saved parameter.
     // Keep this binding here so previews, native slicing and evaluators agree.
     if (const auto seed = values.find("seed"); seed != values.end()) {
         const double number = finite_number(*seed, "seed");

@@ -29,7 +29,7 @@ struct ResolvedPattern {
     std::string canonical_params;
     nlohmann::json values;
     // Parameter views are valid for this immutable invocation's lifetime.
-    // A declared integer seed also initializes the deterministic host RNG.
+    // A declared integer seed also sets the explicit deterministic ctx.seed value.
     void apply_parameters(ScriptContext &context) const;
 };
 
