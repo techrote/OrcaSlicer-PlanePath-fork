@@ -20,6 +20,7 @@ namespace Slic3r::PlanePath {
 namespace {
 using Json = nlohmann::json;
 constexpr std::size_t max_packages = 256;
+constexpr std::size_t max_installed_package_bytes = 256 * 1024;
 
 [[noreturn]] void invalid(const std::string &message)
 {
@@ -373,7 +374,7 @@ void PatternRegistry::load_user_directory(const std::filesystem::path &directory
     std::vector<std::shared_ptr<const PatternDescriptor>> parsed;
     std::set<std::string> ids;
     for (const auto &path : paths) {
-        const auto envelope = parse_pattern_json(read_bounded(path, 256*1024), 256*1024);
+        const auto envelope = parse_pattern_json(read_bounded(path, max_installed_package_bytes), max_installed_package_bytes);
         keys(envelope, {"manifest","source","selection"});
         if (!envelope.contains("manifest") || !envelope.contains("source") || !envelope.at("source").is_string())
             invalid("invalid installed package envelope");
@@ -399,6 +400,10 @@ void PatternRegistry::load_user_directory(const std::filesystem::path &directory
 void PatternRegistry::save_user_package(const PatternDescriptor &package, const std::filesystem::path &directory)
 {
     if (package.builtin) invalid("built-ins are already packaged with OrcaSlicer");
+    const Json envelope{{"manifest",Json::parse(package.canonical_manifest)},{"source",package.source},{"selection",package.selection()}};
+    const auto bytes = envelope.dump(2) + "\n";
+    if (bytes.size() > max_installed_package_bytes)
+        invalid("installed package envelope exceeds size limit");
     std::filesystem::create_directories(directory);
     if (std::filesystem::is_symlink(directory)) invalid("installed directory cannot be a symlink");
     // A unique directory is an exclusive staging claim, including across
@@ -417,10 +422,8 @@ void PatternRegistry::save_user_package(const PatternDescriptor &package, const 
     const auto destination = directory / ("pp-" + filename_key + ".json"), temporary = stage / "package.json";
     try {
         if (std::filesystem::is_symlink(destination)) invalid("installed file cannot be a symlink");
-        const Json envelope{{"manifest",Json::parse(package.canonical_manifest)},{"source",package.source},{"selection",package.selection()}};
         {
             std::ofstream file(temporary, std::ios::binary|std::ios::trunc);
-            const auto bytes = envelope.dump(2)+"\n";
             file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
             file.close();
             if (!file) invalid("cannot save installed package");

@@ -233,6 +233,12 @@ void transaction_and_seed_checks(const fs::path &root)
     rejects([&] {registry.install_and_save(definition.dump(),source+"-- replacement",blocked,true);},
             "transaction rejects failed package persistence");
     check(registry.snapshot()==frozen,"failed transaction publishes no registry generation");
+    const std::string amplified="--"+std::string(50000,'\1')+"\n"+source;
+    check(PatternRegistry::parse_package(definition.dump(),amplified)->source.size()<65536,
+          "escaped-envelope fixture is valid bounded Lua package source");
+    rejects([&] {registry.install_and_save(definition.dump(),amplified,directory,true);},
+            "serialized envelope cannot exceed the bounded reload limit");
+    check(registry.snapshot()==frozen,"excessive serialized envelope preserves the active snapshot");
     PatternRegistry restored;
     restored.load_user_directory(directory);
     check(restored.snapshot()->resolve(package->selection(),"{}").package->source==source,
