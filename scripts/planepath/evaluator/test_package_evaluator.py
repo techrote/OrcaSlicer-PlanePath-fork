@@ -1,0 +1,135 @@
+"""Behavioral checks for source-bound evaluator packaging; no executable is run."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+SPEC = importlib.util.spec_from_file_location("package_evaluator", HERE.parent / "package-evaluator.py")
+PACKAGE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PACKAGE)
+
+
+class EvaluatorPackagingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.source = root / "source"
+        self.output = root / "package"
+        self.source.mkdir()
+        self.output.mkdir()
+        (self.output / "orca-slicer.exe").write_bytes(b"synthetic package fixture; never executed")
+        (self.output / "resources").mkdir()
+        (self.output / "resources" / "data.txt").write_text("fixture", encoding="utf-8")
+        (self.source / "src").mkdir()
+        (self.source / "src" / "fixture.cpp").write_text("int source_fixture = 1;\n", encoding="utf-8")
+        (self.source / "examples" / "planepath").mkdir(parents=True)
+        (self.source / "examples" / "planepath" / "README.md").write_text("geometry fixture", encoding="utf-8")
+        templates = self.source / "scripts" / "planepath" / "evaluator"
+        templates.mkdir(parents=True)
+        for name in ("START-HERE.md", "Verify-Evaluator.ps1"):
+            shutil.copyfile(HERE / name, templates / name)
+        self.git("init", "-q")
+        self.git("config", "user.name", "PlanePath fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.git("add", ".")
+        self.git("commit", "-qm", "fixture")
+        self.sha = self.git("rev-parse", "HEAD")
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.source), *args], text=True).strip()
+
+    def build(self):
+        return PACKAGE.package(self.source, self.output, self.sha)
+
+    def verifier(self):
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        if not shell:
+            if os.name == "nt":
+                self.fail("Windows packaging requires PowerShell verification")
+            self.skipTest("PowerShell not installed; Windows matrix executes this contract")
+        return subprocess.run([shell, "-NoProfile", "-NonInteractive", "-File",
+                               str(self.output / "Verify-Evaluator.ps1")],
+                              capture_output=True, text=True)
+
+    def test_package_records_actual_source_and_all_delivered_files(self):
+        manifest = self.build()
+        self.assertEqual(manifest["source_commit"], self.sha)
+        self.assertEqual(manifest["source_tree"], self.git("rev-parse", "HEAD^{tree}"))
+        named = {item["path"] for item in manifest["files"]}
+        delivered = {p.relative_to(self.output).as_posix() for p in self.output.rglob("*") if p.is_file()}
+        self.assertEqual(named | {"PLANEPATH-EVALUATOR.json"}, delivered)
+        self.assertIn("PlanePath-examples/README.md", named)
+        self.assertFalse((self.output / "userdata").exists())
+
+    def test_source_mismatch_rejected_before_writing_helpers(self):
+        with self.assertRaises(ValueError):
+            PACKAGE.package(self.source, self.output, "0" * 40)
+        self.assertFalse((self.output / "000-PlanePath.bat").exists())
+
+    def test_dirty_geometry_source_rejected(self):
+        (self.source / "src" / "fixture.cpp").write_text("int source_fixture = 2;\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.build()
+
+    def test_staged_geometry_source_rejected(self):
+        (self.source / "src" / "fixture.cpp").write_text("int source_fixture = 3;\n", encoding="utf-8")
+        self.git("add", ".")
+        with self.assertRaises(ValueError):
+            self.build()
+
+    def test_profile_data_cannot_enter_a_distributed_evaluator(self):
+        (self.output / "userdata").mkdir()
+        (self.output / "userdata" / "private.json").write_text("private fixture", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.build()
+
+    def test_missing_application_rejected(self):
+        (self.output / "orca-slicer.exe").unlink()
+        with self.assertRaises(ValueError):
+            self.build()
+
+    def test_linked_file_is_not_packaged(self):
+        target = Path(self.temp.name) / "outside.txt"
+        target.write_text("outside", encoding="utf-8")
+        try:
+            (self.output / "linked.txt").symlink_to(target)
+        except OSError as error:
+            self.skipTest(f"symlink privilege unavailable on this host: {error}")
+        with self.assertRaises(ValueError):
+            self.build()
+
+    def test_windows_verifier_accepts_package_and_ignores_only_userdata(self):
+        self.build()
+        (self.output / "userdata").mkdir()
+        (self.output / "userdata" / "local-profile.json").write_text("local", encoding="utf-8")
+        result = self.verifier()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_windows_verifier_detects_changed_executable(self):
+        self.build()
+        (self.output / "orca-slicer.exe").write_bytes(b"changed synthetic fixture")
+        result = self.verifier()
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_windows_verifier_detects_added_library(self):
+        self.build()
+        (self.output / "unexpected.dll").write_bytes(b"synthetic extra file")
+        result = self.verifier()
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_windows_verifier_rejects_manifest_traversal(self):
+        manifest = self.build()
+        manifest["files"][0]["path"] = "../outside.txt"
+        (self.output / "PLANEPATH-EVALUATOR.json").write_text(json.dumps(manifest), encoding="utf-8")
+        result = self.verifier()
+        self.assertNotEqual(result.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
