@@ -9,7 +9,7 @@ your own equipment. The launcher does not connect to a printer or start a print.
 1. Open a model from **PlanePath-examples** or load your own STL/3MF.
 2. In **Process → Strength**, select **Scripted PlanePath** for the top surface,
    bottom surface, or internal solid fill. Each context has its own package and
-   parameters.
+   parameters. Enable Advanced settings if these controls are hidden.
 3. Use the adjacent **Browse / preview** control to choose a pattern, inspect its
    parameters, and preview the generated path.
 4. Slice normally and inspect **Preview** for the actual clipped extrusion and
