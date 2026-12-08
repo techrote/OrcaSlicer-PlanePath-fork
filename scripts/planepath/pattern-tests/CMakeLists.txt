@@ -45,3 +45,14 @@ add_test(NAME planepath_native_hilbert_parity
         "${_root}/resources/planepath/patterns/hilbert/main.lua")
 set_tests_properties(planepath_native_hilbert_parity PROPERTIES
     TIMEOUT 60 LABELS "ScriptPatterns;PlanePathConformance")
+
+set_tests_properties(planepath_native_hilbert_parity PROPERTIES
+    FIXTURES_SETUP NativeHilbertParity)
+add_test(NAME planepath_pattern_library
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/run_patterns.py"
+        "$<TARGET_FILE:planepath_pattern_tests>"
+        "${_root}/resources/planepath/patterns"
+        --output "${CMAKE_CURRENT_BINARY_DIR}/evidence")
+set_tests_properties(planepath_pattern_library PROPERTIES
+    TIMEOUT 180 LABELS "ScriptPatterns;Geometry;Security"
+    FIXTURES_REQUIRED NativeHilbertParity)

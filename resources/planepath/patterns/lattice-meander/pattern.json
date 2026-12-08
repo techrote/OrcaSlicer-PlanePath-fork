@@ -1,0 +1,31 @@
+{
+  "id": "org.planepath.lattice-meander",
+  "name": "Two-row lattice meander",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "Short orthogonal strokes traverse every lattice site in alternating two-row bands without a long inter-band jump.",
+  "license": "AGPL-3.0-or-later",
+  "category": "space_filling",
+  "domain": "rectangle",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "preserve_source",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": [
+    {
+      "name": "axis",
+      "type": "enum",
+      "label": "Band direction",
+      "description": "Choose local x or y progression; automatic follows the longer bound.",
+      "default": "auto",
+      "values": [
+        "auto",
+        "x",
+        "y"
+      ]
+    }
+  ]
+}

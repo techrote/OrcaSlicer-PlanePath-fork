@@ -37,6 +37,7 @@ jobs:
             scripts
             tests
             resources
+            examples
       - name: Apt-Install Dependencies
         if: runner.os == 'Linux' && !vars.SELF_HOSTED
         uses: ./.github/actions/apt-install-deps
@@ -52,6 +53,8 @@ jobs:
       - name: Unpackage and Run Unit Tests
         timeout-minutes: 20
         shell: bash
+        env:
+          PLANEPATH_EVIDENCE_DIR: ${{ github.workspace }}/planepath-evidence
         run: |
           tar -xvf build_tests.tar
           # PlanePath: capture test output for the failure annotations below, and run the
@@ -84,6 +87,14 @@ jobs:
           name: test-results-${{ inputs.artifact }}
           path: ctest_results.xml
           retention-days: 5
+          if-no-files-found: warn
+      - name: Upload PlanePath native toolpath evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: planepath-native-evidence-${{ inputs.artifact }}
+          path: planepath-evidence
+          retention-days: 14
           if-no-files-found: warn
       - name: Delete Test Artifact
         if: success()

@@ -94,5 +94,6 @@ jobs:
             pattern-tests.log
             .pp-patterns/Testing/Temporary/LastTest.log
             .pp-patterns/native_hilbert.inc
+            .pp-patterns/evidence/**
           if-no-files-found: error
           include-hidden-files: true

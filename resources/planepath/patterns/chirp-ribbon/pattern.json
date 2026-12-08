@@ -1,0 +1,59 @@
+{
+  "id": "org.planepath.chirp-ribbon",
+  "name": "Chirped ribbon",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "A smoothly changing spatial frequency moves from broad waves to fine waves across each row.",
+  "license": "AGPL-3.0-or-later",
+  "category": "decorative",
+  "domain": "rectangle",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "preserve_source",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": [
+    {
+      "name": "amplitude",
+      "type": "number",
+      "label": "Wave amplitude",
+      "description": "Maximum displacement from each row in local grid units.",
+      "default": 0.3,
+      "min": 0,
+      "max": 0.45,
+      "step": 0.01
+    },
+    {
+      "name": "phase",
+      "type": "number",
+      "label": "Phase",
+      "description": "Initial wave phase in complete cycles.",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "step": 0.01
+    },
+    {
+      "name": "wavelength_end",
+      "type": "number",
+      "label": "Ending wavelength",
+      "description": "Wave period at the far end of the local x direction.",
+      "default": 3,
+      "min": 2,
+      "max": 64,
+      "step": 0.25
+    },
+    {
+      "name": "wavelength_start",
+      "type": "number",
+      "label": "Starting wavelength",
+      "description": "Wave period at the beginning of the local x direction.",
+      "default": 12,
+      "min": 2,
+      "max": 64,
+      "step": 0.25
+    }
+  ]
+}

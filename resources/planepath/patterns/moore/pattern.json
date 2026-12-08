@@ -1,0 +1,29 @@
+{
+  "id": "org.planepath.moore",
+  "name": "Moore - closed Hilbert loop",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "Four oriented Hilbert sub-squares form a closed, unit-step loop with no repeated site except closure.",
+  "license": "AGPL-3.0-or-later",
+  "category": "space_filling",
+  "domain": "power2_square",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "preserve_source",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": [
+    {
+      "name": "rotation",
+      "type": "integer",
+      "label": "Quarter turns",
+      "description": "Rotate the closed loop and its starting point in the covering square.",
+      "default": 0,
+      "min": 0,
+      "max": 3,
+      "step": 1
+    }
+  ]
+}
