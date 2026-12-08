@@ -1,0 +1,31 @@
+{
+  "id": "org.planepath.long-axis-raster",
+  "name": "Long-axis raster",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "A continuous serpentine chooses the longer local region dimension to reduce turn count.",
+  "license": "AGPL-3.0-or-later",
+  "category": "directional",
+  "domain": "rectangle",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "preserve_source",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": [
+    {
+      "name": "axis",
+      "type": "enum",
+      "label": "Long-stroke axis",
+      "description": "Automatic chooses the longer bounding-box direction; x or y fixes it.",
+      "default": "auto",
+      "values": [
+        "auto",
+        "x",
+        "y"
+      ]
+    }
+  ]
+}
