@@ -1,0 +1,81 @@
+name: PlanePath Windows runtime crash diagnosis
+on:
+  push:
+    branches: ['renaissance/programmable-runtime-diagnosis-001']
+    paths: ['.github/workflows/planepath_runtime_windows_diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    name: Windows Release forensic run (${{ matrix.source }})
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: cumulative
+            commit: 501bf9cb7a2cc2854addc42407cc134ff57fa6c9
+          - source: pp005-donor
+            commit: 9069ef07c765e914005d20e1330b83e649bbff4d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.commit }}
+          lfs: false
+      - name: Add diagnostic-only tracing and panic identification
+        shell: python
+        run: |
+          from pathlib import Path
+          test = Path('scripts/planepath/lua-runtime-tests/main.cpp')
+          text = test.read_text()
+          text = text.replace('#include <atomic>', '#include <atomic>\n#include <csignal>')
+          text = text.replace('    ++cases;', '    ++cases;\n    std::fprintf(stderr, "CHECK %d %s: %s\\n", cases, ok ? "PASS" : "FAIL", reason);\n    std::fflush(stderr);', 1)
+          text = text.replace('int main()\n{', 'int main()\n{\n    std::signal(SIGABRT, [](int) { std::fprintf(stderr, "FORENSIC: SIGABRT was raised\\n"); std::fflush(stderr); });', 1)
+          test.write_text(text)
+          runtime = Path('src/libslic3r/Script/ScriptRuntime.cpp')
+          text = runtime.read_text()
+          text = text.replace('#include <algorithm>', '#include <algorithm>\n#include <cstdio>')
+          anchor = '*static_cast<Frame **>(lua_getextraspace(L)) = &f;'
+          assert text.count(anchor) == 1
+          text = text.replace(anchor, anchor + r'''
+                      lua_atpanic(L, [](lua_State *state) -> int {
+                          std::size_t count = 0;
+                          const char *message = lua_type(state, -1) == LUA_TSTRING ? lua_tolstring(state, -1, &count) : nullptr;
+                          std::fprintf(stderr, "FORENSIC: unprotected Lua panic terminal=%d emitted=%zu message=%.*s\n",
+                              int(frame(state).terminal), frame(state).result->points.size(),
+                              int(std::min<std::size_t>(count, 160)), message ? message : "");
+                          std::fflush(stderr);
+                          return 0;
+                      });
+          ''', 1)
+          runtime.write_text(text)
+      - name: Build pinned Lua and runtime
+        shell: pwsh
+        run: |
+          git rev-parse HEAD | Out-File -Encoding utf8 source-commit.txt
+          cmake -S deps -B .diagnostic-deps -DPLANEPATH_LUA_ONLY=ON -DSLIC3R_CAD=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build .diagnostic-deps --target dep_Lua --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $prefix = Join-Path $env:GITHUB_WORKSPACE '.diagnostic-deps/OrcaSlicer_dep/usr/local'
+          cmake -S scripts/planepath/lua-runtime-tests -B .diagnostic-runtime -DPLANEPATH_LUA_PREFIX="$prefix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build .diagnostic-runtime --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Execute traced hostile-input suite
+        shell: pwsh
+        run: |
+          ctest --test-dir .diagnostic-runtime -C Release -V 2>&1 | Tee-Object -FilePath runtime-diagnostic.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: planepath-runtime-diagnostic-${{ matrix.source }}
+          path: |
+            source-commit.txt
+            runtime-diagnostic.log
+            .diagnostic-runtime/Testing/Temporary/LastTest.log
+            scripts/planepath/lua-runtime-tests/main.cpp
+            src/libslic3r/Script/ScriptRuntime.cpp
