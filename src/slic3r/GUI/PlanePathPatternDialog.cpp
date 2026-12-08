@@ -2,16 +2,22 @@
 
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "MsgDialog.hpp"
 #include "libslic3r/Script/ScriptRuntime.hpp"
+#include "libslic3r/libslic3r.h"
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <utility>
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
 #include <wx/dcbuffer.h>
+#include <wx/dirdlg.h>
+#include <wx/filedlg.h>
 #include <wx/notebook.h>
 #include <wx/panel.h>
 #include <wx/scrolwin.h>
@@ -24,6 +30,37 @@ namespace Slic3r::GUI {
 
 namespace PP = PlanePath;
 
+namespace {
+std::filesystem::path installed_package_directory()
+{
+    if (Slic3r::data_dir().empty())
+        throw std::runtime_error("The application profile directory is not available.");
+    return std::filesystem::u8path(Slic3r::data_dir()) / "planepath" / "installed";
+}
+
+std::string read_package_file(const std::filesystem::path &path)
+{
+    if (std::filesystem::is_symlink(path) || !std::filesystem::is_regular_file(path))
+        throw std::invalid_argument("A package must contain regular manifest and main.lua files.");
+    const auto size = std::filesystem::file_size(path);
+    if (size > 65536) throw std::invalid_argument("Each package file is limited to 64 KiB.");
+    std::ifstream file(path, std::ios::binary);
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!file || !file.read(bytes.data(), static_cast<std::streamsize>(size)) ||
+        file.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("The complete package file could not be read.");
+    return bytes;
+}
+
+void write_package_file(const std::filesystem::path &path, const std::string &bytes)
+{
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    file.close();
+    if (!file) throw std::runtime_error("The package file could not be saved.");
+}
+} // namespace
+
 class PlanePathPreview final : public wxPanel
 {
 public:
@@ -35,9 +72,12 @@ public:
         Bind(wxEVT_SIZE, [this](wxSizeEvent &event) { Refresh(); event.Skip(); });
     }
 
-    void set_path(std::vector<PP::ScriptPoint> points, double max_x, double max_y)
+    void set_path(std::vector<PP::ScriptPoint> points, double max_x, double max_y,
+                  double min_x = 0.0, double min_y = 0.0)
     {
         m_points = std::move(points);
+        m_min_x = min_x;
+        m_min_y = min_y;
         m_max_x = max_x;
         m_max_y = max_y;
         Refresh();
@@ -45,6 +85,8 @@ public:
 
 private:
     std::vector<PP::ScriptPoint> m_points;
+    double m_min_x = 0.0;
+    double m_min_y = 0.0;
     double m_max_x = 1.0;
     double m_max_y = 1.0;
 
@@ -53,7 +95,7 @@ private:
         wxAutoBufferedPaintDC dc(this);
         dc.SetBackground(wxBrush(GetBackgroundColour()));
         dc.Clear();
-        double min_x = 0.0, min_y = 0.0, max_x = m_max_x, max_y = m_max_y;
+        double min_x = m_min_x, min_y = m_min_y, max_x = m_max_x, max_y = m_max_y;
         for (const auto &point : m_points) {
             min_x = std::min(min_x, point.x);
             min_y = std::min(min_y, point.y);
@@ -73,7 +115,7 @@ private:
         };
         dc.SetPen(wxPen(wxColour(150, 155, 160), 1, wxPENSTYLE_SHORT_DASH));
         dc.SetBrush(*wxTRANSPARENT_BRUSH);
-        dc.DrawRectangle(wxRect(screen(0.0, m_max_y), screen(m_max_x, 0.0)));
+        dc.DrawRectangle(wxRect(screen(m_min_x, m_max_y), screen(m_max_x, m_min_y)));
         dc.SetPen(wxPen(wxColour(0, 155, 135), 1));
         for (std::size_t index = 1; index < m_points.size(); ++index)
             dc.DrawLine(screen(m_points[index - 1].x, m_points[index - 1].y),
@@ -90,14 +132,28 @@ private:
 
 PlanePathPatternDialog::PlanePathPatternDialog(wxWindow *parent, const std::string &selection,
                                                const std::string &parameters, PP::ScriptSurface surface)
-    : DPIDialog(parent, wxID_ANY, _L("PlanePath pattern laboratory"), wxDefaultPosition,
+    : DPIDialog(parent, wxID_ANY,
+                surface == PP::ScriptSurface::Top ? _L("Top surface PlanePath laboratory") :
+                surface == PP::ScriptSurface::Bottom ? _L("Bottom surface PlanePath laboratory") :
+                _L("Internal solid PlanePath laboratory"), wxDefaultPosition,
                 wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
       m_snapshot(PP::PatternRegistry::instance().snapshot()),
       m_patterns(m_snapshot->patterns()), m_surface(surface),
       m_selection(selection), m_parameters(parameters)
 {
+    std::string installed_error;
+    try {
+        PP::PatternRegistry::instance().load_user_directory(installed_package_directory());
+        m_snapshot = PP::PatternRegistry::instance().snapshot();
+        m_patterns = m_snapshot->patterns();
+    } catch (const std::exception &error) {
+        // Keep the editor available so explicit import can repair an installed
+        // package. A malformed external file never replaces a valid snapshot.
+        installed_error = error.what();
+    }
     SetFont(wxGetApp().normal_font());
     auto *main = new wxBoxSizer(wxVERTICAL);
+    auto *catalogue = new wxBoxSizer(wxHORIZONTAL);
     m_choice = new wxChoice(this, wxID_ANY);
     int selected = wxNOT_FOUND;
     std::shared_ptr<const PP::PatternDescriptor> existing;
@@ -109,7 +165,15 @@ PlanePathPatternDialog::PlanePathPatternDialog(wxWindow *parent, const std::stri
         if (existing && existing->selection() == pattern->selection())
             selected = int(index);
     }
-    main->Add(m_choice, 0, wxEXPAND | wxALL, FromDIP(10));
+    catalogue->Add(m_choice, 1, wxEXPAND);
+    auto *import_button = new wxButton(this, wxID_ANY, _L("Import package"));
+    auto *export_button = new wxButton(this, wxID_ANY, _L("Export source"));
+    auto *reload_button = new wxButton(this, wxID_ANY, _L("Reload installed"));
+    import_button->SetToolTip(_L("Explicitly install a manifest and its sibling main.lua. Project opening does not import source."));
+    export_button->SetToolTip(_L("Export the selected manifest and Lua source to an empty directory for editing."));
+    for (auto *button : {import_button, export_button, reload_button})
+        catalogue->Add(button, 0, wxLEFT, FromDIP(6));
+    main->Add(catalogue, 0, wxEXPAND | wxALL, FromDIP(10));
     m_description = new wxStaticText(this, wxID_ANY, wxEmptyString);
     main->Add(m_description, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
     m_identity = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(selection),
@@ -149,10 +213,6 @@ PlanePathPatternDialog::PlanePathPatternDialog(wxWindow *parent, const std::stri
     m_layer = new wxSpinCtrl(this, wxID_ANY, "0", wxDefaultPosition,
                             FromDIP(wxSize(75, -1)), wxSP_ARROW_KEYS, 0, 9999, 0);
     sample->Add(m_layer, 0);
-    add_label(_L("Seed"));
-    m_seed = new wxSpinCtrl(this, wxID_ANY, "0", wxDefaultPosition,
-                           FromDIP(wxSize(110, -1)), wxSP_ARROW_KEYS, 0, 2147483647, 0);
-    sample->Add(m_seed, 0);
     auto *preview_button = new wxButton(this, wxID_ANY, _L("Preview sample"));
     sample->Add(preview_button, 0, wxLEFT, FromDIP(10));
     main->Add(sample, 0, wxEXPAND | wxALL, FromDIP(10));
@@ -176,6 +236,9 @@ PlanePathPatternDialog::PlanePathPatternDialog(wxWindow *parent, const std::stri
 
     m_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) { select_pattern("{}"); });
     preview_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { preview(); });
+    import_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { import_package(); });
+    export_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { export_package(); });
+    reload_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { reload_packages(); });
     Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { accept(); }, wxID_OK);
     m_notebook->Bind(wxEVT_NOTEBOOK_PAGE_CHANGING, [this](wxBookCtrlEvent &event) {
         if (m_updating || !current_pattern()) return;
@@ -202,6 +265,7 @@ PlanePathPatternDialog::PlanePathPatternDialog(wxWindow *parent, const std::stri
         m_notebook->ChangeSelection(1);
         set_error("Unresolved PlanePath selection: " + selection);
     }
+    if (!installed_error.empty()) set_error(installed_error);
 }
 
 std::shared_ptr<const PP::PatternDescriptor> PlanePathPatternDialog::current_pattern() const
@@ -317,11 +381,16 @@ void PlanePathPatternDialog::preview()
         context.spacing = context.line_width = 0.45;
         context.max_x = m_width->GetValue() / context.spacing;
         context.max_y = m_depth->GetValue() / context.spacing;
+        if (resolved.package->traits.plane_path_origin == PlanePathOrigin::Centered) {
+            context.max_x *= 0.5;
+            context.max_y *= 0.5;
+            context.min_x = -context.max_x;
+            context.min_y = -context.max_y;
+        }
         context.resolution = 0.02;
         context.layer_index = std::uint32_t(m_layer->GetValue());
         context.layer_height = 0.20;
         context.layer_z = (context.layer_index + 1) * context.layer_height;
-        context.seed = std::uint32_t(m_seed->GetValue());
         context.surface = m_surface;
         PP::prepare_pattern_context(*resolved.package, context);
         resolved.apply_parameters(context);
@@ -341,7 +410,8 @@ void PlanePathPatternDialog::preview()
         m_status->SetForegroundColour(GetForegroundColour());
         m_status->SetLabel(wxString::Format(_L("Raw sample: %zu points; %.2f mm path length. This includes any path outside the requested region."),
                                             result.points.size(), length * context.spacing));
-        m_preview->set_path(std::move(result.points), context.max_x, context.max_y);
+        m_preview->set_path(std::move(result.points), context.max_x, context.max_y,
+                            context.min_x, context.min_y);
     } catch (const std::exception &error) {
         m_preview->set_path({}, 1.0, 1.0);
         set_error(error.what());
@@ -356,6 +426,87 @@ void PlanePathPatternDialog::accept()
         m_selection = resolved.package->selection();
         m_parameters = resolved.canonical_params;
         EndModal(wxID_OK);
+    } catch (const std::exception &error) {
+        set_error(error.what());
+    }
+}
+
+void PlanePathPatternDialog::refresh_catalogue(const std::string &selection)
+{
+    m_snapshot = PP::PatternRegistry::instance().snapshot();
+    m_patterns = m_snapshot->patterns();
+    m_choice->Clear();
+    int selected = wxNOT_FOUND;
+    for (std::size_t index = 0; index < m_patterns.size(); ++index) {
+        const auto &pattern = m_patterns[index];
+        m_choice->Append(wxString::FromUTF8(pattern->name + "  —  " + pattern->category));
+        if (pattern->selection() == selection) selected = int(index);
+    }
+    m_choice->SetSelection(selected);
+}
+
+void PlanePathPatternDialog::import_package()
+{
+    wxFileDialog choose(this, _L("Choose a PlanePath manifest (main.lua must be beside it)"),
+                        wxEmptyString, "manifest.json", "JSON manifest (*.json)|*.json",
+                        wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+    if (choose.ShowModal() != wxID_OK) return;
+    try {
+        const auto path = std::filesystem::u8path(choose.GetPath().ToUTF8().data());
+        const auto manifest = read_package_file(path);
+        const auto source = read_package_file(path.parent_path() / "main.lua");
+        const auto candidate = PP::PatternRegistry::parse_package(manifest, source);
+        const auto existing = PP::PatternRegistry::instance().snapshot()->find(candidate->id);
+        bool replace = false;
+        if (existing && existing->selection() != candidate->selection()) {
+            if (existing->builtin)
+                throw std::invalid_argument("Built-in packages cannot be replaced. Give the edited package a new ID.");
+            const auto message = _L("Replace the installed user package?") + "\n\n" +
+                wxString::FromUTF8(candidate->id) + "\n\n" +
+                _L("Existing projects keep their previous content hash and will require an explicit rebind. Active slices keep their original package.");
+            MessageDialog confirm(this, message, _L("Replace PlanePath package"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+            if (confirm.ShowModal() != wxID_YES) return;
+            replace = true;
+        }
+        const auto installed = PP::PatternRegistry::instance().install_and_save(
+            manifest, source, installed_package_directory(), replace);
+        refresh_catalogue(installed->selection());
+        select_pattern("{}");
+        m_status->SetLabel(_L("Package installed. Choose Use pattern to bind this context; Cancel leaves the project selection unchanged."));
+    } catch (const std::exception &error) {
+        set_error(error.what());
+    }
+}
+
+void PlanePathPatternDialog::export_package()
+{
+    const auto package = current_pattern();
+    if (!package) { set_error("Choose a package to export."); return; }
+    wxDirDialog choose(this, _L("Choose an empty directory for manifest.json and main.lua"));
+    if (choose.ShowModal() != wxID_OK) return;
+    try {
+        const auto directory = std::filesystem::u8path(choose.GetPath().ToUTF8().data());
+        if (std::filesystem::is_symlink(directory) || !std::filesystem::is_directory(directory) ||
+            !std::filesystem::is_empty(directory))
+            throw std::invalid_argument("Choose an empty, regular directory; existing files will not be overwritten.");
+        write_package_file(directory / "manifest.json", package->canonical_manifest + "\n");
+        write_package_file(directory / "main.lua", package->source);
+        m_status->SetForegroundColour(GetForegroundColour());
+        m_status->SetLabel(_L("Source exported. Give a derived built-in package a new ID, edit the files, then use Import package to install it."));
+    } catch (const std::exception &error) {
+        set_error(error.what());
+    }
+}
+
+void PlanePathPatternDialog::reload_packages()
+{
+    try {
+        const auto current = current_pattern();
+        const auto selection = current ? current->selection() : m_selection;
+        PP::PatternRegistry::instance().load_user_directory(installed_package_directory());
+        refresh_catalogue(selection);
+        m_status->SetForegroundColour(GetForegroundColour());
+        m_status->SetLabel(_L("Installed packages reloaded. Existing selections and parameters are unchanged."));
     } catch (const std::exception &error) {
         set_error(error.what());
     }

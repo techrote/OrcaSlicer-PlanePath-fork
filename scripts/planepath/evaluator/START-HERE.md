@@ -19,6 +19,29 @@ Perimeters, bridge substitutions, narrow-region handling, line width, flow and
 G-code remain OrcaSlicer's responsibility. A rejected pattern or invalid parameter
 must stop slicing with an error; do not treat missing fill as a successful slice.
 
+## Author a package
+
+Use **Export source** in the pattern laboratory to copy the selected manifest and
+`main.lua` into an empty directory. Give a derived built-in pattern a new package
+ID, edit the files with a text editor, then choose **Import package** and select
+the manifest. The source must remain beside it as `main.lua`. Import validates
+the manifest, parameter schema and bounded source before saving a package;
+execution still passes through the deterministic runtime when previewing or
+slicing.
+
+Import is an explicit installation action. **Cancel** leaves the project's
+selection unchanged, while an imported package remains installed. Replacing an
+existing user package requires confirmation; projects pinned to its previous
+hash must be rebound explicitly. Active slices retain their original immutable
+package snapshot. **Reload installed** reads the installed package directory
+again; opening a project never imports executable source.
+
+The saved parameter form and JSON describe the same invocation. If a package
+declares an integer `seed` parameter, its saved value initializes the deterministic
+random generator in both the sample preview and slicing. Sample dimensions and
+layer index only control the geometric sample. Use the normal slicer Preview to
+inspect paths produced for the actual model and layer settings.
+
 ## Source and artifact identity
 
 **PLANEPATH-EVALUATOR.json** records the exact source commit/tree, workflow run and

@@ -51,7 +51,6 @@ private:
     wxSpinCtrlDouble *m_width = nullptr;
     wxSpinCtrlDouble *m_depth = nullptr;
     wxSpinCtrl *m_layer = nullptr;
-    wxSpinCtrl *m_seed = nullptr;
     bool m_updating = false;
 
     std::shared_ptr<const PlanePath::PatternDescriptor> current_pattern() const;
@@ -61,6 +60,10 @@ private:
     PlanePath::ResolvedPattern resolve_parameters() const;
     void preview();
     void accept();
+    void import_package();
+    void export_package();
+    void reload_packages();
+    void refresh_catalogue(const std::string &selection);
     void set_error(const std::string &message);
 };
 

@@ -29,6 +29,7 @@ struct ResolvedPattern {
     std::string canonical_params;
     nlohmann::json values;
     // Parameter views are valid for this immutable invocation's lifetime.
+    // A declared integer seed also initializes the deterministic host RNG.
     void apply_parameters(ScriptContext &context) const;
 };
 
@@ -54,6 +55,12 @@ public:
     std::shared_ptr<const PatternDescriptor> install(const std::string &manifest,
                                                     const std::string &source,
                                                     bool replace = false);
+    // Publish only after the package has been saved successfully. The existing
+    // immutable snapshot and installed file survive a failed replacement.
+    std::shared_ptr<const PatternDescriptor> install_and_save(const std::string &manifest,
+                                                             const std::string &source,
+                                                             const std::filesystem::path &directory,
+                                                             bool replace = false);
     void load_user_directory(const std::filesystem::path &directory);
     static void save_user_package(const PatternDescriptor &package,
                                   const std::filesystem::path &directory);
