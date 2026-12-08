@@ -512,6 +512,23 @@ jobs:
           & "$env:BUILD_DIR/OrcaSlicer/Verify-Evaluator.ps1"
           if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Smoke-test the isolated PlanePath launcher
+        if: runner.os == 'Windows' && inputs.arch != 'arm64' && github.repository == 'techrote/OrcaSlicer-PlanePath-fork'
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $profile = Join-Path "$env:BUILD_DIR/OrcaSlicer" "userdata"
+          if (Test-Path -LiteralPath $profile) { throw "Evaluator smoke test requires a fresh profile directory." }
+          try {
+            & "$env:BUILD_DIR/OrcaSlicer/000-PlanePath.bat" --help
+            if ($LASTEXITCODE -ne 0) { throw "The actual evaluator rejected its launcher arguments: $LASTEXITCODE" }
+          }
+          finally {
+            # Only the fresh, isolated smoke-test profile can exist here.
+            if (Test-Path -LiteralPath $profile) { Remove-Item -LiteralPath $profile -Recurse -Force }
+          }
+          & "$env:BUILD_DIR/OrcaSlicer/Verify-Evaluator.ps1"
+
       - name: Pack app
         if: runner.os == 'Windows'
         working-directory: ${{ github.workspace }}/${{ env.BUILD_DIR }}
