@@ -334,6 +334,36 @@ int main()
         check(printable && std::strlen(r.diagnostic.message.data()) == r.diagnostic.size,
               "script diagnostics cannot inject terminal control or embedded NUL");
     }
+    {
+        struct PollState { mutable unsigned checks = 0; unsigned stop_at = 32; } state;
+        ScriptCancellation cancellation;
+        cancellation.user = &state;
+        cancellation.poll = [](const void *user) noexcept {
+            const auto &s = *static_cast<const PollState *>(user);
+            return ++s.checks >= s.stop_at;
+        };
+        ScriptRuntime runtime;
+        ScriptLimits limits; limits.instructions = 1000000; limits.hook_interval = 16;
+        auto result = runtime.execute(
+            "function generate(ctx,out) out:point(0,0) out:point(1,1) while true do end end",
+            context(), limits, nullptr, cancellation);
+        check(result.diagnostic.error == ScriptError::Cancelled,
+              "live host cancellation is observed during a busy script");
+        check(state.checks >= state.stop_at && result.statistics.instructions_charged > 0,
+              "cancellation callback polls ongoing execution");
+        check(result.points.empty() && result.statistics.vm_live_blocks_after_close == 0,
+              "host cancellation rolls back geometry and closes the VM");
+        state.checks = 0; state.stop_at = 1;
+        result = runtime.execute(good, context(), {}, nullptr, cancellation);
+        check(result.diagnostic.error == ScriptError::Cancelled &&
+              result.statistics.vm_peak_retained_bytes == 0,
+              "live host pre-cancel avoids Lua state allocation");
+        state.checks = 0;
+        std::atomic<bool> atomic_cancel{true};
+        result = runtime.execute(good, context(), {}, &atomic_cancel, cancellation);
+        check(result.diagnostic.error == ScriptError::Cancelled && state.checks == 0,
+              "existing atomic cancellation retains priority");
+    }
     std::printf("PP-005 production runtime: %d assertions passed\n",cases);
     return 0;
 }

@@ -234,3 +234,33 @@ TEST_CASE("Instruction ceilings remain exact for unaligned hook intervals", "[Sc
     CHECK(result.points.empty());
     CHECK(result.statistics.vm_live_blocks_after_close == 0);
 }
+
+TEST_CASE("Live slicer cancellation interrupts generation and clears partial output", "[ScriptRuntime][Cancellation]")
+{
+    struct PollState { mutable unsigned checks = 0; unsigned stop_at = 32; } state;
+    ScriptCancellation cancellation;
+    cancellation.user = &state;
+    cancellation.poll = [](const void *user) noexcept {
+        const auto &s = *static_cast<const PollState *>(user);
+        return ++s.checks >= s.stop_at;
+    };
+    ScriptLimits limits;
+    limits.instructions = 1000000;
+    limits.hook_interval = 16;
+    ScriptRuntime runtime;
+    const auto result = runtime.execute(
+        "function generate(ctx,out) out:point(0,0) out:point(1,1) while true do end end",
+        context(), limits, nullptr, cancellation);
+    CHECK(result.diagnostic.error == ScriptError::Cancelled);
+    CHECK(state.checks >= state.stop_at);
+    CHECK(result.statistics.instructions_charged > 0);
+    CHECK(result.points.empty());
+    CHECK(result.statistics.vm_live_blocks_after_close == 0);
+    state.checks = 0;
+    state.stop_at = 1;
+    const auto cancelled = runtime.execute(
+        "function generate(ctx,out) out:point(0,0) out:point(1,1) end",
+        context(), {}, nullptr, cancellation);
+    CHECK(cancelled.diagnostic.error == ScriptError::Cancelled);
+    CHECK(cancelled.statistics.vm_peak_retained_bytes == 0);
+}

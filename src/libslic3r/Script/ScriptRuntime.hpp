@@ -60,6 +60,13 @@ struct ScriptContext {
     std::vector<ScriptParameter> parameters;
 };
 
+struct ScriptCancellation {
+    // Trusted host-only poll: bounded, nonblocking and noexcept. The caller owns
+    // user for the complete synchronous execute() call. Nothing is exposed to Lua.
+    const void *user = nullptr;
+    bool (*poll)(const void *) noexcept = nullptr;
+};
+
 struct ScriptLimits {
     // Conservative ceilings, adjustable only by a trusted caller. No time budget
     // is substituted for a deterministic instruction or native-work ceiling.
@@ -117,7 +124,8 @@ public:
     ScriptResult execute(std::string_view source,
                          const ScriptContext &context,
                          const ScriptLimits &limits = {},
-                         const std::atomic<bool> *cancel = nullptr) const noexcept;
+                         const std::atomic<bool> *cancel = nullptr,
+                         ScriptCancellation cancellation = {}) const noexcept;
 };
 
 } // namespace Slic3r::PlanePath
