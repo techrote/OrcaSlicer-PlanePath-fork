@@ -1,0 +1,33 @@
+{
+  "id": "org.planepath.diagonal-zigzag",
+  "name": "Diagonal boundary zigzag",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "Parallel diagonal chords are joined along the rectangle boundary in a continuous alternating traversal.",
+  "license": "AGPL-3.0-or-later",
+  "category": "directional",
+  "domain": "rectangle",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "preserve_source",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": [
+    {
+      "name": "alternate_layers",
+      "type": "boolean",
+      "label": "Alternate layers",
+      "description": "Mirror the diagonal orientation on odd layer indices.",
+      "default": false
+    },
+    {
+      "name": "mirror",
+      "type": "boolean",
+      "label": "Mirror diagonal",
+      "description": "Reflect the chord family in the local horizontal axis.",
+      "default": false
+    }
+  ]
+}

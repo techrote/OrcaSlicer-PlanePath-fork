@@ -1,0 +1,36 @@
+{
+  "id": "org.planepath.rectangular-spiral",
+  "name": "Rectangular inward spiral",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "An inward rectangular spiral follows nested boundary-parallel lanes without independent loop starts.",
+  "license": "AGPL-3.0-or-later",
+  "category": "directional",
+  "domain": "rectangle",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "preserve_source",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": [
+    {
+      "name": "clockwise",
+      "type": "boolean",
+      "label": "Clockwise",
+      "description": "Mirror the traversal to reverse winding when viewed from positive Z.",
+      "default": false
+    },
+    {
+      "name": "pitch",
+      "type": "number",
+      "label": "Lane pitch",
+      "description": "Distance between adjacent spiral lanes in density-adjusted local grid units.",
+      "default": 1,
+      "min": 0.75,
+      "max": 2,
+      "step": 0.05
+    }
+  ]
+}

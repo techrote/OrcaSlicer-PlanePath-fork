@@ -190,11 +190,13 @@ std::shared_ptr<const PatternDescriptor> PatternRegistry::parse_package(const st
         (void)text_field(parameter, "label", 128, false);
         (void)text_field(parameter, "description", 1024, false);
         const auto type = text_field(parameter, "type", 16);
+        if (name == "seed" && type != "integer") invalid("seed must be an integer parameter");
         if (!parameter.contains("default")) invalid("parameter default is required");
         if (type == "number" || type == "integer") {
             if (!parameter.contains("min") || !parameter.contains("max")) invalid("numeric bounds are required");
             const double low = finite_number(parameter.at("min"), name), high = finite_number(parameter.at("max"), name);
             if (low > high || (type == "integer" && (std::floor(low) != low || std::floor(high) != high))) invalid("invalid numeric bounds");
+            if (name == "seed" && low < 0) invalid("seed bounds must be nonnegative");
             if (parameter.contains("step") && finite_number(parameter.at("step"), name) <= 0) invalid("step must be positive");
         } else if (type == "enum") {
             if (!parameter.contains("values") || !parameter.at("values").is_array() || parameter.at("values").empty() || parameter.at("values").size() > 32)
@@ -233,7 +235,7 @@ ResolvedPattern PatternRegistrySnapshot::resolve(const std::string &selection, c
 {
     auto package = find(selection);
     if (!package || selection != package->selection())
-        invalid("missing or changed package; select its exact version and SHA-256 in the PlanePath editor");
+        invalid("Scripted PlanePath package is unresolved or changed (" + selection.substr(0,180) + "); select its exact version and SHA-256 in the PlanePath editor");
     auto supplied = parse_pattern_json(parameters, 65536);
     if (!supplied.is_object()) invalid("parameters must be a JSON object");
     Json values = Json::object();
@@ -250,6 +252,14 @@ ResolvedPattern PatternRegistrySnapshot::resolve(const std::string &selection, c
 
 void ResolvedPattern::apply_parameters(ScriptContext &context) const
 {
+    // Set the explicit deterministic ctx.seed value from the saved parameter.
+    // Keep this binding here so previews, native slicing and evaluators agree.
+    if (const auto seed = values.find("seed"); seed != values.end()) {
+        const double number = finite_number(*seed, "seed");
+        if (number < 0 || std::floor(number) != number)
+            invalid("seed must be an integer between 0 and 1e9");
+        context.seed = static_cast<std::uint32_t>(number);
+    }
     context.parameters.clear();
     for (auto it = values.begin(); it != values.end(); ++it) {
         ScriptParameter parameter;
@@ -323,6 +333,32 @@ std::shared_ptr<const PatternDescriptor> PatternRegistry::install(const std::str
     return package;
 }
 
+std::shared_ptr<const PatternDescriptor> PatternRegistry::install_and_save(const std::string &manifest,
+                                                                          const std::string &source,
+                                                                          const std::filesystem::path &directory,
+                                                                          bool replace)
+{
+    auto package = parse_package(manifest, source);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto next = std::make_shared<PatternRegistrySnapshot>(*m_snapshot);
+    const auto old = next->m_packages.find(package->id);
+    const bool unchanged = old != next->m_packages.end() && old->second->selection() == package->selection();
+    if (old != next->m_packages.end()) {
+        if (old->second->builtin) {
+            if (unchanged) return old->second;
+            invalid("built-in packages cannot be replaced");
+        }
+        if (!unchanged && !replace) invalid("duplicate package ID; explicit user replacement is required");
+    } else if (next->m_packages.size() >= max_packages) invalid("package limit exceeded");
+    // Finish every potentially allocating snapshot operation before replacing
+    // the file. Publishing the prepared shared_ptr below is noexcept.
+    next->m_packages[package->id] = package;
+    if (!unchanged) ++next->m_generation;
+    save_user_package(*package, directory);
+    m_snapshot = std::move(next);
+    return package;
+}
+
 void PatternRegistry::load_user_directory(const std::filesystem::path &directory)
 {
     if (!std::filesystem::exists(directory)) return;
@@ -367,15 +403,18 @@ void PatternRegistry::save_user_package(const PatternDescriptor &package, const 
     if (std::filesystem::is_symlink(directory)) invalid("installed directory cannot be a symlink");
     // A unique directory is an exclusive staging claim, including across
     // processes. No predictable temporary file can alias another writer.
+    // Stable hashed IDs preserve identity on Windows case-insensitive filesystems
+    // and avoid reserved device names without trusting user-controlled filenames.
+    const auto filename_key = content_hash(package.id, std::string{});
     static std::atomic<std::uint64_t> serial{0};
     std::filesystem::path stage;
     for (unsigned int attempt = 0; attempt < 1024; ++attempt) {
-        stage = directory / (".stage-" + package.id + "-" + std::to_string(serial.fetch_add(1)));
+        stage = directory / (".stage-" + filename_key + "-" + std::to_string(serial.fetch_add(1)));
         if (std::filesystem::create_directory(stage)) break;
         stage.clear();
     }
     if (stage.empty()) invalid("cannot reserve a package staging directory");
-    const auto destination = directory / (package.id+".json"), temporary = stage / "package.json";
+    const auto destination = directory / ("pp-" + filename_key + ".json"), temporary = stage / "package.json";
     try {
         if (std::filesystem::is_symlink(destination)) invalid("installed file cannot be a symlink");
         const Json envelope{{"manifest",Json::parse(package.canonical_manifest)},{"source",package.source},{"selection",package.selection()}};

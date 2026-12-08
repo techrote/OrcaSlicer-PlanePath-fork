@@ -65,7 +65,7 @@ jobs:
         run: |
           set -o pipefail
           git rev-parse HEAD > .pp-registry-source.txt
-          ctest --test-dir .pp-registry-tests -C Release --output-on-failure 2>&1 | tee .pp-registry-tests.log
+          ctest --test-dir .pp-registry-tests -C Release -V --output-on-failure 2>&1 | tee .pp-registry-tests.log
       - name: Expose assertion evidence in check annotations
         if: failure()
         run: |

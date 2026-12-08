@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -172,6 +173,72 @@ void resolution_checks()
     }
 }
 
+void builtin_corpus_checks()
+{
+    PatternRegistry registry;
+    const auto snapshot=registry.snapshot();
+    unsigned count=0;
+    for(const auto &package:snapshot->patterns()) {
+        if(!package->builtin) continue;
+        ++count;
+        const auto defaults=snapshot->resolve(package->selection(),"{}");
+        const auto canonical=snapshot->resolve(package->selection(),defaults.canonical_params);
+        check(canonical.canonical_params==defaults.canonical_params,
+              package->id+": defaults survive canonical parameter round-trip");
+        ScriptContext context;
+        context.max_x=32; context.max_y=24; context.resolution=1;
+        defaults.apply_parameters(context);
+        prepare_pattern_context(*package,context);
+#ifdef PLANEPATH_REGISTRY_RUNTIME
+        const auto first=ScriptRuntime{}.execute(package->source,context);
+        check(first.ok() && first.points.size()>=2,
+              package->id+": production registry defaults generate a usable raw path");
+        const auto second=ScriptRuntime{}.execute(package->source,context);
+        check(second.ok() && first.points.size()==second.points.size(),
+              package->id+": default generation repeats in a fresh VM");
+        check(std::memcmp(first.points.data(),second.points.data(),
+                          first.points.size()*sizeof(ScriptPoint))==0,
+              package->id+": identical source and context reproduce raw path bytes");
+        check(!first.statistics.vm_live_blocks_after_close &&
+              !second.statistics.vm_live_blocks_after_close,
+              package->id+": both registry-driven invocations release their VM");
+#endif
+    }
+    check(count>0,"embedded catalogue contains built-in packages");
+    std::printf("PlanePath production registry: all %u built-in packages parsed, defaults resolved",count);
+#ifdef PLANEPATH_REGISTRY_RUNTIME
+    std::printf(", generated and reproduced");
+#endif
+    std::printf("\n");
+}
+
+void transaction_and_seed_checks(const fs::path &root)
+{
+    auto definition=manifest("org.planepath.test.transaction");
+    definition["parameters"].push_back(
+        {{"name","seed"},{"type","integer"},{"min",0},{"max",999999999},{"default",12345}});
+    PatternRegistry registry;
+    const auto directory=root/"transaction";
+    const auto package=registry.install_and_save(definition.dump(),source,directory);
+    const auto frozen=registry.snapshot();
+    const auto defaults=frozen->resolve(package->selection(),"{}");
+    ScriptContext context;
+    defaults.apply_parameters(context);
+    check(context.seed==12345,"declared seed initializes explicit context seed");
+    const auto chosen=frozen->resolve(package->selection(),"{\"seed\":999999999}");
+    chosen.apply_parameters(context);
+    check(context.seed==999999999,"canonical seed override initializes explicit context seed");
+    const auto blocked=root/"file-blocks-directory";
+    write_file(blocked,"deliberate failed-save fixture");
+    rejects([&] {registry.install_and_save(definition.dump(),source+"-- replacement",blocked,true);},
+            "transaction rejects failed package persistence");
+    check(registry.snapshot()==frozen,"failed transaction publishes no registry generation");
+    PatternRegistry restored;
+    restored.load_user_directory(directory);
+    check(restored.snapshot()->resolve(package->selection(),"{}").package->source==source,
+          "failed transaction preserves previously committed package bytes");
+}
+
 void context_checks()
 {
     auto m=manifest(); m["domain"]="power2_square";
@@ -278,6 +345,8 @@ int main(int argc,char **argv)
         OwnedDirectory root(argv[1]);
         parser_checks();
         resolution_checks();
+        builtin_corpus_checks();
+        transaction_and_seed_checks(root.path);
         context_checks();
         concurrent_snapshots();
         persistence_checks(root.path);

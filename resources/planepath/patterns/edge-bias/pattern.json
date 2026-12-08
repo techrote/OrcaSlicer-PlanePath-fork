@@ -1,0 +1,29 @@
+{
+  "id": "org.planepath.edge-bias",
+  "name": "Edge-biased continuous raster",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "A smooth monotone row distribution trades denser boundary lanes against denser central lanes.",
+  "license": "AGPL-3.0-or-later",
+  "category": "adaptive",
+  "domain": "rectangle",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "preserve_source",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": [
+    {
+      "name": "bias",
+      "type": "number",
+      "label": "Distribution bias",
+      "description": "Negative compresses lanes near upper/lower bounds; positive compresses lanes near the centre.",
+      "default": -0.35,
+      "min": -0.6,
+      "max": 0.6,
+      "step": 0.05
+    }
+  ]
+}
