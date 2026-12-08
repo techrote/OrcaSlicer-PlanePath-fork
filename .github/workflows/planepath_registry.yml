@@ -85,4 +85,5 @@ jobs:
             .pp-registry-source.txt
             .pp-registry-tests.log
             .pp-registry-tests/Testing/Temporary/LastTest.log
+          include-hidden-files: true
           if-no-files-found: warn
