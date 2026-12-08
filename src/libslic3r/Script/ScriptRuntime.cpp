@@ -214,6 +214,21 @@ int context_index(lua_State *L)
     else if (key_is(key, n, "resolution")) lua_pushnumber(L, c.resolution);
     else if (key_is(key, n, "layer_index"))
         lua_pushinteger(L, static_cast<lua_Integer>(c.layer_index));
+    else if (key_is(key, n, "layer_z")) lua_pushnumber(L, c.layer_z);
+    else if (key_is(key, n, "layer_height")) lua_pushnumber(L, c.layer_height);
+    else if (key_is(key, n, "line_width")) lua_pushnumber(L, c.line_width);
+    else if (key_is(key, n, "spacing")) lua_pushnumber(L, c.spacing);
+    else if (key_is(key, n, "density")) lua_pushnumber(L, c.density);
+    else if (key_is(key, n, "angle")) lua_pushnumber(L, c.angle);
+    else if (key_is(key, n, "seed"))
+        lua_pushinteger(L, static_cast<lua_Integer>(c.seed));
+    else if (key_is(key, n, "surface")) {
+        switch (c.surface) {
+        case ScriptSurface::Top: lua_pushliteral(L, "top"); break;
+        case ScriptSurface::Bottom: lua_pushliteral(L, "bottom"); break;
+        case ScriptSurface::InternalSolid: lua_pushliteral(L, "internal_solid"); break;
+        }
+    }
     else if (key_is(key, n, "params")) push_proxy(L, parameter_index);
     else lua_pushnil(L);
     return 1;
@@ -233,9 +248,11 @@ int emit_point(lua_State *L)
     // PP-005 does not forward points to Orca coord_t: the future adapter must
     // also check scaled-coordinate representability and deduplicate snapping.
     const double margin = c.resolution * 2;
+    const ScriptOutputBounds bounds = c.output_bounds.value_or(ScriptOutputBounds{
+        c.min_x - margin, c.min_y - margin, c.max_x + margin, c.max_y + margin});
     if (!std::isfinite(x) || !std::isfinite(y) ||
-        x < c.min_x - margin || x > c.max_x + margin ||
-        y < c.min_y - margin || y > c.max_y + margin)
+        x < bounds.min_x || x > bounds.max_x ||
+        y < bounds.min_y || y > bounds.max_y)
         return fail(L, ScriptError::Coordinate);
     auto &points = f.result->points;
     const std::size_t cap = std::min(f.limits->points,
@@ -402,8 +419,15 @@ void set_diagnostic(ScriptResult &r, ScriptError err, ScriptPhase phase,
     r.diagnostic.phase = phase;
     r.diagnostic.lua_status = status;
     const std::size_t length = std::min({n, max_bytes, r.diagnostic.message.size() - 1});
-    if (message && length)
-        std::memcpy(r.diagnostic.message.data(), message, length);
+    if (message && length) {
+        // Diagnostics are displayed by both the GUI and command-line harness.
+        // Script-controlled NUL/terminal controls must not truncate or repaint
+        // that display. UTF-8 bytes are retained; no Lua conversion is invoked.
+        for (std::size_t i = 0; i < length; ++i) {
+            const auto byte = static_cast<unsigned char>(message[i]);
+            r.diagnostic.message[i] = byte < 0x20 || byte == 0x7f ? ' ' : message[i];
+        }
+    }
     r.diagnostic.message[length] = '\0';
     r.diagnostic.size = length;
 }
@@ -425,7 +449,8 @@ bool valid_name(std::string_view name) noexcept
 
 bool valid_context(const ScriptContext &c) noexcept
 {
-    const double bounds[] = { c.min_x, c.min_y, c.max_x, c.max_y, c.resolution };
+    const double bounds[] = { c.min_x, c.min_y, c.max_x, c.max_y, c.resolution,
+        c.layer_z, c.layer_height, c.line_width, c.spacing, c.density, c.angle };
     for (double v : bounds)
         if (!std::isfinite(v))
             return false;
@@ -433,8 +458,28 @@ bool valid_context(const ScriptContext &c) noexcept
         c.min_x > c.max_x || c.min_y > c.max_y ||
         c.min_x < -100000000.0 || c.min_y < -100000000.0 ||
         c.max_x > 100000000.0 || c.max_y > 100000000.0 ||
+        std::fabs(c.layer_z) > 1000000.0 ||
+        c.layer_height <= 0.0 || c.layer_height > 1000000.0 ||
+        c.line_width <= 0.0 || c.line_width > 1000000.0 ||
+        c.spacing <= 0.0 || c.spacing > 1000000.0 ||
+        c.density < 0.0 || c.density > 1.0 || std::fabs(c.angle) > 1.e9 ||
         c.parameters.size() > 64)
         return false;
+    switch (c.surface) {
+    case ScriptSurface::Top:
+    case ScriptSurface::Bottom:
+    case ScriptSurface::InternalSolid: break;
+    default: return false;
+    }
+    if (c.output_bounds) {
+        const ScriptOutputBounds &b = *c.output_bounds;
+        for (double v : {b.min_x, b.min_y, b.max_x, b.max_y})
+            if (!std::isfinite(v) || std::fabs(v) > 1.e9)
+                return false;
+        if (b.min_x > c.min_x || b.min_y > c.min_y ||
+            b.max_x < c.max_x || b.max_y < c.max_y)
+            return false;
+    }
     std::string_view previous;
     for (const ScriptParameter &p : c.parameters) {
         if (!valid_name(p.name) || (!previous.empty() && p.name <= previous))

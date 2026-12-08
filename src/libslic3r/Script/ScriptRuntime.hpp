@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -25,13 +26,36 @@ struct ScriptParameter {
     std::string_view enumeration;
 };
 
+enum class ScriptSurface : std::uint8_t { Top, Bottom, InternalSolid };
+
+struct ScriptOutputBounds {
+    double min_x = 0.0;
+    double min_y = 0.0;
+    double max_x = 0.0;
+    double max_y = 0.0;
+};
+
 struct ScriptContext {
+    // The path domain and resolution remain fill-aligned local grid units.
+    // Physical dimensions below are read-only metadata, never printer control.
     double min_x = 0.0;
     double min_y = 0.0;
     double max_x = 0.0;
     double max_y = 0.0;
     double resolution = 1.0;
     std::uint32_t layer_index = 0;
+    double layer_z = 0.2;       // millimetres
+    double layer_height = 0.2;  // millimetres
+    double line_width = 0.45;   // millimetres
+    double spacing = 0.45;     // millimetres between local grid coordinates
+    double density = 1.0;      // fraction in [0, 1]
+    double angle = 0.0;        // fill rotation in radians; coordinates are already aligned
+    std::uint32_t seed = 0;    // explicit invocation input; no ambient RNG
+    ScriptSurface surface = ScriptSurface::InternalSolid;
+    // Trusted adapter envelope, not exposed to Lua. Covering-square algorithms
+    // may legitimately extend beyond the requested rectangle before clipping.
+    // Absent means the original bounds +/- 2*resolution guard.
+    std::optional<ScriptOutputBounds> output_bounds;
     // Caller supplies ASCII-named, strictly increasing, validated parameters.
     std::vector<ScriptParameter> parameters;
 };

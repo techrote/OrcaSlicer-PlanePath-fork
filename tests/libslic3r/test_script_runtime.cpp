@@ -3,6 +3,9 @@
 #include "libslic3r/Script/ScriptRuntime.hpp"
 
 #include <atomic>
+#include <cstring>
+#include <limits>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -104,4 +107,130 @@ TEST_CASE("PP-005 Lua terminal budgets and cancellations clear output", "[Script
     std::atomic<bool> cancelled{true};
     r = runtime.execute("function generate(ctx,out) end", ctx, {}, &cancelled);
     CHECK(r.diagnostic.error == ScriptError::Cancelled);
+}
+
+TEST_CASE("Layer metadata is immutable and separate from the requested path domain", "[ScriptRuntime]")
+{
+    ScriptRuntime runtime;
+    auto ctx = context();
+    ctx.layer_index = 7;
+    ctx.layer_z = 1.8;
+    ctx.layer_height = 0.24;
+    ctx.line_width = 0.48;
+    ctx.spacing = 0.42;
+    ctx.density = 0.75;
+    ctx.angle = 1.25;
+    ctx.seed = 4294967295u;
+    ctx.surface = ScriptSurface::Bottom;
+    const auto result = runtime.execute(
+        "function generate(ctx,out) "
+        "assert(ctx.layer_index==7 and ctx.layer_z==1.8 and ctx.layer_height==0.24) "
+        "assert(ctx.line_width==0.48 and ctx.spacing==0.42 and ctx.density==0.75) "
+        "assert(ctx.angle==1.25 and ctx.seed==4294967295 and ctx.surface=='bottom') "
+        "assert(ctx.output_bounds==nil and ctx.machine==nil and ctx.printer==nil) "
+        "out:point(ctx.min_x,ctx.min_y) out:point(ctx.min_x+1,ctx.min_y+1) end", ctx);
+    REQUIRE(result.ok());
+    REQUIRE(result.points.size() == 2);
+    CHECK_THAT(result.points.back().x, Catch::Matchers::WithinAbs(ctx.min_x + 1, 1.e-12));
+    CHECK_THAT(result.points.back().y, Catch::Matchers::WithinAbs(ctx.min_y + 1, 1.e-12));
+
+    const auto field = GENERATE("layer_z", "layer_height", "line_width", "spacing",
+                               "density", "angle", "seed", "surface", "layer_index");
+    const auto rejected = runtime.execute(
+        std::string("function generate(ctx,out) out:point(0,0) ctx.") + field + "=0 end", ctx);
+    CHECK(rejected.diagnostic.error == ScriptError::Sandbox);
+    CHECK(rejected.points.empty());
+    CHECK(rejected.statistics.vm_live_blocks_after_close == 0);
+}
+
+TEST_CASE("Invalid physical metadata is rejected before creating a Lua state", "[ScriptRuntime]")
+{
+    ScriptRuntime runtime;
+    auto ctx = context();
+    const auto field = GENERATE(&ScriptContext::layer_z, &ScriptContext::layer_height,
+        &ScriptContext::line_width, &ScriptContext::spacing, &ScriptContext::density,
+        &ScriptContext::angle);
+    ctx.*field = GENERATE(std::numeric_limits<double>::infinity(),
+                          std::numeric_limits<double>::quiet_NaN());
+    const auto result = runtime.execute("function generate(ctx,out) end", ctx);
+    CHECK(result.diagnostic.error == ScriptError::InvalidContext);
+    CHECK(result.statistics.vm_peak_retained_bytes == 0);
+}
+
+TEST_CASE("Physical dimensions and surface roles have bounded valid domains", "[ScriptRuntime]")
+{
+    ScriptRuntime runtime;
+    auto ctx = context();
+    const auto invalid = GENERATE(0, 1, 2, 3, 4, 5, 6);
+    switch (invalid) {
+    case 0: ctx.layer_height = 0; break;
+    case 1: ctx.line_width = -0.1; break;
+    case 2: ctx.spacing = 0; break;
+    case 3: ctx.density = -0.001; break;
+    case 4: ctx.density = 1.001; break;
+    case 5: ctx.layer_z = 1000001; break;
+    case 6: ctx.surface = static_cast<ScriptSurface>(255); break;
+    }
+    const auto result = runtime.execute("function generate(ctx,out) end", ctx);
+    CHECK(result.diagnostic.error == ScriptError::InvalidContext);
+    CHECK(result.statistics.vm_peak_retained_bytes == 0);
+}
+
+TEST_CASE("Trusted covering bounds preserve the requested rectangle and reject escape", "[ScriptRuntime]")
+{
+    ScriptRuntime runtime;
+    auto ctx = context();
+    ctx.max_x = 2;
+    ctx.max_y = 1;
+    ctx.resolution = 0.125;
+    const char *cover =
+        "function generate(ctx,out) assert(ctx.max_x==2 and ctx.max_y==1) "
+        "assert(ctx.output_bounds==nil) out:point(0,0) out:point(3,3) end";
+    CHECK(runtime.execute(cover, ctx).diagnostic.error == ScriptError::Coordinate);
+    ctx.output_bounds = ScriptOutputBounds{0, 0, 3, 3};
+    const auto covered = runtime.execute(cover, ctx);
+    REQUIRE(covered.ok());
+    REQUIRE(covered.points.size() == 2);
+    CHECK_THAT(covered.points.back().x, Catch::Matchers::WithinAbs(3, 1.e-12));
+    CHECK(runtime.execute(
+        "function generate(ctx,out) out:point(0,0) out:point(3.001,3) end", ctx)
+        .diagnostic.error == ScriptError::Coordinate);
+
+    ctx.output_bounds = GENERATE(ScriptOutputBounds{0, 0, 1, 3},
+        ScriptOutputBounds{1, 0, 3, 3}, ScriptOutputBounds{0, 0, 1.e10, 3},
+        ScriptOutputBounds{0, 0, std::numeric_limits<double>::infinity(), 3});
+    const auto invalid = runtime.execute(cover, ctx);
+    CHECK(invalid.diagnostic.error == ScriptError::InvalidContext);
+    CHECK(invalid.statistics.vm_peak_retained_bytes == 0);
+}
+
+TEST_CASE("Script diagnostics cannot inject embedded NUL or terminal controls", "[ScriptRuntime]")
+{
+    ScriptRuntime runtime;
+    const auto result = runtime.execute(
+        "function generate(ctx,out) out:point(0,0) out:point(1,1) "
+        "error('bad\\0\\27[31m\\nmessage') end", context());
+    REQUIRE(result.diagnostic.error == ScriptError::Runtime);
+    CHECK(result.points.empty());
+    CHECK(std::strlen(result.diagnostic.message.data()) == result.diagnostic.size);
+    for (std::size_t i = 0; i < result.diagnostic.size; ++i) {
+        const auto byte = static_cast<unsigned char>(result.diagnostic.message[i]);
+        CHECK(byte >= 0x20);
+        CHECK(byte != 0x7f);
+    }
+}
+
+TEST_CASE("Instruction ceilings remain exact for unaligned hook intervals", "[ScriptRuntime]")
+{
+    ScriptRuntime runtime;
+    ScriptLimits limits;
+    limits.instructions = 2051;
+    limits.hook_interval = GENERATE(1, 7, 128, 1024);
+    const auto result = runtime.execute(
+        "function generate(ctx,out) out:point(0,0) out:point(1,1) while true do end end",
+        context(), limits);
+    CHECK(result.diagnostic.error == ScriptError::InstructionBudget);
+    CHECK(result.statistics.instructions_charged == limits.instructions);
+    CHECK(result.points.empty());
+    CHECK(result.statistics.vm_live_blocks_after_close == 0);
 }

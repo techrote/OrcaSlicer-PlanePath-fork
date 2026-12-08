@@ -30,10 +30,34 @@ text-only, with no embedded NUL and no binary signature. The script may define
 - `math`: `abs`, `floor`, `ceil`, `sqrt`, `sin`, `cos`,
   `min`, `max`, numeric `pi`;
 - read-only fields `ctx.min_x/min_y/max_x/max_y/resolution/layer_index`;
+- read-only physical metadata `ctx.layer_z`, `ctx.layer_height`,
+  `ctx.line_width`, `ctx.spacing` in millimetres, `ctx.density` as a fraction
+  in `[0,1]`, and `ctx.angle` in radians;
+- explicit unsigned 32-bit `ctx.seed` and `ctx.surface` equal to `top`,
+  `bottom` or `internal_solid`;
 - read-only `ctx.params.<name>` for validated finite numbers, booleans and
   bounded ASCII enum strings;
 - bounded `out:point(x,y)`, representing a sequence of finite, fill-local
   coordinates.
+
+The output is one continuous source path. There is no path-break, travel,
+extrusion or printer-control callback. Bounds, resolution and output points
+are **fill-aligned local grid coordinates**. Physical metadata does not change
+that coordinate frame; scripts must not treat a point as printer-space XY.
+The adapter supplies the physical values for the effective fill invocation.
+The seed is input data, not permission to read an ambient random generator.
+
+The trusted C++ caller may supply `ScriptContext::output_bounds`, an explicit
+finite envelope used only for output validation. Lua cannot read or replace
+this envelope. It must enclose the requested rectangle and its coordinates
+must remain within +/-1e9 grid units. This permits native covering-square
+algorithms to cover a non-square requested region without changing the
+script-visible rectangle. The adapter derives the minimal appropriate
+envelope from the declared domain algorithm; it does not accept output
+bounds from script code or parameters. With no explicit envelope, the
+original guard of two resolution units around each requested bound applies.
+Points outside the selected envelope fail atomically. Conversion into the
+slicer's scaled coordinate type, snapping and clipping remain adapter duties.
 
 The `ctx`, `ctx.params` and `out` interfaces are empty Lua proxy tables
 with inaccessible host storage and rejecting `__newindex` metamethods.
@@ -88,7 +112,9 @@ as C, not C++.
 The return result contains a structured error category, phase, Lua status,
 bounded diagnostic, output points and execution/cleanup statistics. On every
 error, points are cleared before return. Script error objects are never
-converted using script-defined metamethods.
+converted using script-defined metamethods. ASCII control bytes, including
+embedded NUL, escape and newlines, are replaced with spaces before a diagnostic
+is returned, so an error cannot truncate or repaint a command-line diagnostic.
 
 PP-005 does not handle G-code, extrusion, printer state, clipping, infill
 selection, project-carried trust, script packages, registration or script
@@ -101,6 +127,11 @@ static imported-target security harness and `tests/libslic3r` Catch2
 regressions. CI gates include allocator fault injection, instruction and
 native-work exhaustion, unsafe-name absence, immutable bindings, output
 quotas, finite-coordinate validation, diagnostic bounds, asynchronous
-cancellation, repeated determinism and eight concurrent VMs. Platform
+cancellation, repeated determinism and eight concurrent VMs. Layer-context
+tests cover all supported roles, invalid/nonfinite physical metadata before
+VM creation, immutable metadata, explicit-seed reproducibility and strict
+host-only covering envelopes. Unaligned instruction-hook intervals are
+checked to stop at the terminal budget and discard previously emitted points.
+Platform
 qualification, sanitizers and packaged-artifact checks must still be
 recorded in the PP-005 PR with exact run evidence before acceptance.
