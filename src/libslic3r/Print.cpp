@@ -2719,7 +2719,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         try {
             auto &registry = PlanePath::PatternRegistry::instance();
             if (!Slic3r::data_dir().empty())
-                registry.load_user_directory(std::filesystem::path(Slic3r::data_dir()) / "planepath" / "installed");
+                registry.load_user_directory(std::filesystem::u8path(Slic3r::data_dir()) / "planepath" / "installed");
             m_planepath_snapshot = registry.snapshot();
         } catch (const std::exception &error) { throw SlicingError(error.what()); }
     } else m_planepath_snapshot.reset();

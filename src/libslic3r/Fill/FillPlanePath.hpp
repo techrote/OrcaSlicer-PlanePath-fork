@@ -56,6 +56,8 @@ protected:
     float _layer_angle(size_t idx) const override { return 0.f; }
     virtual bool centered() const = 0;
     virtual bool preserve_source_order() const { return false; }
+    virtual bool reject_empty_fill() const { return false; }
+    double m_plane_path_angle = 0.; // Actual rotation including layer templates.
 
     friend class InfillPolylineClipper;
     
@@ -77,10 +79,13 @@ public:
     const FillPatternTraits &traits() const;
     bool no_sort() const override;
     bool is_self_crossing() override;
+    Polylines fill_surface(const Surface *surface, const FillParams &params) override;
+    ThickPolylines fill_surface_arachne(const Surface *, const FillParams &) override;
 
 protected:
     bool centered() const override;
     bool preserve_source_order() const override;
+    bool reject_empty_fill() const override { return true; }
     void generate(coord_t min_x, coord_t min_y, coord_t max_x, coord_t max_y,
                   double resolution, InfillPolylineOutput &output) override;
     void generate(coord_t min_x, coord_t min_y, coord_t max_x, coord_t max_y,

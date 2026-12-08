@@ -12,12 +12,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 
 MANIFEST = "PLANEPATH-EVALUATOR.json"
 SOURCE_PATHS = (
-    "src", "deps", "cmake", "CMakeLists.txt", "build_win.bat",
+    "src", "deps", "cmake", "CMakeLists.txt", "build_win.bat", "version.inc",
     "scripts/planepath", "resources/planepath", "examples/planepath",
 )
 
@@ -36,10 +37,27 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def is_link(path: Path) -> bool:
+    attributes = path.lstat()
+    return stat.S_ISLNK(attributes.st_mode) or bool(
+        getattr(attributes, "st_file_attributes", 0) &
+        getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    )
+
+
+def reject_linked_tree(root: Path) -> None:
+    if is_link(root):
+        raise ValueError(f"linked directory is not an evaluator input: {root}")
+    # Check each directory before walking into it, including Windows junctions.
+    for current, directories, files in os.walk(root, followlinks=False):
+        for name in directories + files:
+            path = Path(current) / name
+            if is_link(path):
+                raise ValueError(f"linked member is not an evaluator input: {path}")
+
+
 def copy_tree(source: Path, target: Path) -> None:
-    for path in source.rglob("*"):
-        if path.is_symlink():
-            raise ValueError(f"symlink is not an evaluator input: {path}")
+    reject_linked_tree(source)
     shutil.copytree(source, target, dirs_exist_ok=True)
 
 
@@ -55,6 +73,9 @@ def package(source: Path, output: Path, expected_sha: str) -> dict:
     changed = git(source, "diff", "--name-only", "HEAD", "--", *SOURCE_PATHS)
     if changed:
         raise ValueError(f"tracked build inputs differ from {commit}:\n{changed}")
+    untracked = git(source, "ls-files", "--others", "--exclude-standard", "--", *SOURCE_PATHS)
+    if untracked:
+        raise ValueError(f"untracked build inputs are not part of {commit}:\n{untracked}")
     executables = [p for p in output.iterdir() if p.is_file() and p.name.lower() in
                    {"orca-slicer.exe", "orcaslicer.exe"}]
     if len(executables) != 1:
@@ -67,12 +88,14 @@ def package(source: Path, output: Path, expected_sha: str) -> dict:
     templates = source / "scripts" / "planepath" / "evaluator"
     if not examples.is_dir():
         raise ValueError("PlanePath example projects are missing from source")
+    if is_link(templates):
+        raise ValueError("evaluator template directory cannot be linked")
     for name in ("START-HERE.md", "Verify-Evaluator.ps1"):
-        if not (templates / name).is_file():
-            raise ValueError(f"evaluator template is missing: {name}")
-    for path in output.rglob("*"):
-        if path.is_symlink():
-            raise ValueError(f"symlink is not a portable evaluator member: {path}")
+        template = templates / name
+        if not template.is_file() or is_link(template):
+            raise ValueError(f"evaluator template is missing or linked: {name}")
+    reject_linked_tree(examples)
+    reject_linked_tree(output)
 
     for name in ("START-HERE.md", "Verify-Evaluator.ps1"):
         shutil.copyfile(templates / name, output / name)

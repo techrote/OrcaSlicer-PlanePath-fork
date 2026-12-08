@@ -83,6 +83,47 @@ class EvaluatorPackagingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build()
 
+    def test_untracked_build_input_rejected(self):
+        (self.source / "src" / "extra.h").write_text("untracked source fixture", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.build()
+        self.assertFalse((self.output / "000-PlanePath.bat").exists())
+
+    def test_linked_source_examples_rejected_before_copying(self):
+        examples = self.source / "examples" / "planepath"
+        shutil.rmtree(examples)
+        outside = Path(self.temp.name) / "outside-examples"
+        outside.mkdir()
+        (outside / "private.txt").write_text("outside source fixture", encoding="utf-8")
+        try:
+            examples.symlink_to(outside, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"symlink privilege unavailable on this host: {error}")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "linked fixture")
+        self.sha = self.git("rev-parse", "HEAD")
+        with self.assertRaises(ValueError):
+            self.build()
+        self.assertFalse((self.output / "000-PlanePath.bat").exists())
+        self.assertFalse((self.output / "PlanePath-examples").exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows junction behavior")
+    def test_windows_junction_payload_is_rejected(self):
+        outside = Path(self.temp.name) / "outside-junction"
+        outside.mkdir()
+        (outside / "private.txt").write_text("outside fixture", encoding="utf-8")
+        junction = self.output / "linked-directory"
+        result = subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        try:
+            with self.assertRaises(ValueError):
+                self.build()
+            self.assertFalse((self.output / "000-PlanePath.bat").exists())
+        finally:
+            # Do not ask a recursive cleanup operation to follow the junction.
+            junction.rmdir()
+
     def test_profile_data_cannot_enter_a_distributed_evaluator(self):
         (self.output / "userdata").mkdir()
         (self.output / "userdata" / "private.json").write_text("private fixture", encoding="utf-8")
