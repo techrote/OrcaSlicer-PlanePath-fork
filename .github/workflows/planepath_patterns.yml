@@ -91,7 +91,8 @@ jobs:
           name: planepath-patterns-${{ runner.os }}-${{ matrix.sanitize }}-${{ github.sha }}
           path: |
             pattern-source.json
-            .pp-patterns/pattern-tests.log
+            pattern-tests.log
             .pp-patterns/Testing/Temporary/LastTest.log
             .pp-patterns/native_hilbert.inc
           if-no-files-found: error
+          include-hidden-files: true

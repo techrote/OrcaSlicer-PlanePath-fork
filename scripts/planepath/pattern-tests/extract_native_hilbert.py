@@ -33,7 +33,7 @@ struct Point {
 struct Output {
     std::vector<Slic3r::PlanePath::ScriptPoint> points;
     void reserve(std::size_t n) { points.reserve(n); }
-    void add_point(Slic3r::PlanePath::ScriptPoint point) { points.push_back(point); }
+    void add_point(Point point) { points.push_back({double(point.x()), double(point.y())}); }
 };
 """
     header += excerpt
