@@ -8,22 +8,22 @@ on:
     inputs:
       built_commit:
         type: string
-        default: 'a233c5459f31dd177f4d1013bdd28b8ae4c39214'
+        default: '04854b9222cda397c61868d51621bad288d8fd3f'
       build_run_id:
         type: string
-        default: '48193234971'
+        default: '48212492029'
       build_job_id:
         type: string
-        default: '147932086421'
+        default: '147992207212'
       artifact_id:
         type: string
-        default: '16235594609'
+        default: '16242795238'
       artifact_bytes:
         type: string
-        default: '263485340'
+        default: '263677694'
       artifact_sha256:
         type: string
-        default: '9f202037d63155091e802b965f7a69420e87007d00e799195506ff3c5f54be61'
+        default: 'cc48187325749ca290f18dc7f3ea3f8c95a2968657f23476eeab48fa40782868'
 
 permissions:
   contents: read
@@ -34,12 +34,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      BUILT_COMMIT: ${{ inputs.built_commit || 'a233c5459f31dd177f4d1013bdd28b8ae4c39214' }}
-      BUILD_RUN_ID: ${{ inputs.build_run_id || '48193234971' }}
-      BUILD_JOB_ID: ${{ inputs.build_job_id || '147932086421' }}
-      ARTIFACT_ID: ${{ inputs.artifact_id || '16235594609' }}
-      ARTIFACT_BYTES: ${{ inputs.artifact_bytes || '263485340' }}
-      ARTIFACT_SHA256: ${{ inputs.artifact_sha256 || '9f202037d63155091e802b965f7a69420e87007d00e799195506ff3c5f54be61' }}
+      BUILT_COMMIT: ${{ inputs.built_commit || '04854b9222cda397c61868d51621bad288d8fd3f' }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id || '48212492029' }}
+      BUILD_JOB_ID: ${{ inputs.build_job_id || '147992207212' }}
+      ARTIFACT_ID: ${{ inputs.artifact_id || '16242795238' }}
+      ARTIFACT_BYTES: ${{ inputs.artifact_bytes || '263677694' }}
+      ARTIFACT_SHA256: ${{ inputs.artifact_sha256 || 'cc48187325749ca290f18dc7f3ea3f8c95a2968657f23476eeab48fa40782868' }}
       HARNESS_COMMIT: ${{ github.sha }}
       HARNESS_RUN_ID: ${{ github.run_id }}
     steps:
@@ -110,7 +110,7 @@ jobs:
               package.extract("build_tests.tar", ".")
           provenance = {
               "schema": 1,
-              "qualification_scope": "native binaries from an earlier exact build; no slicer rebuild",
+              "qualification_scope": "native binaries from a verified exact build; no slicer rebuild",
               "built_source_commit": built,
               "built_source_tree": source_tree,
               "built_head_commit": run["head_sha"],
