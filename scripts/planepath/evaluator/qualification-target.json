@@ -14,5 +14,12 @@
   "evidence_artifact_id": 16245299014,
   "evidence_artifact_name": "planepath-native-evidence-44571b2dc8dfccf5a44da48d6e71949e79613ca5-tests-windows-x64",
   "evidence_artifact_digest": "sha256:93aa991ebd6ecb117c26e8c6fcb47d61addfea7f5904fed906d289168c0da4f1",
-  "harness_revision": 2
+  "harness_revision": 3,
+  "project_recipe": {
+    "build_instance_translation_mm": [
+      20,
+      20,
+      0
+    ]
+  }
 }

@@ -45,8 +45,12 @@ def write_project(path, source=SOURCE, selection=SELECTION):
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("Metadata/project_settings.config", json.dumps(config))
         archive.writestr("3D/3dmodel.model",
-                        '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
-                        f'<metadata name="planepath_source_commit">{source}</metadata></model>')
+                        '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+                        f'<metadata name="planepath_source_commit">{source}</metadata>'
+                        '<resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/>'
+                        '<vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices>'
+                        '<triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources>'
+                        '<build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0"/></build></model>')
 
 
 class PackagedCliContracts(unittest.TestCase):
@@ -106,6 +110,38 @@ class PackagedCliContracts(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "script_pattern"):
                 CLI.project_identity(path, SOURCE, SELECTION.replace("1.0.0", "1.0.1"))
 
+    def test_placement_changes_only_build_translation_and_preserves_original_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original, placed = root / "original.3mf", root / "placed.3mf"
+            write_project(original)
+            source_bytes = original.read_bytes()
+            recipe = CLI.place_native_project(original, placed)
+            self.assertEqual(original.read_bytes(), source_bytes)
+            self.assertEqual(recipe["translation_mm"], [20.0, 20.0, 0.0])
+            self.assertEqual(CLI.project_identity(placed, SOURCE, SELECTION), invocation())
+            with zipfile.ZipFile(original) as before, zipfile.ZipFile(placed) as after:
+                self.assertEqual(before.namelist(), after.namelist())
+                for name in before.namelist():
+                    expected = before.read(name)
+                    if name == "3D/3dmodel.model":
+                        expected = expected.replace(b'1 0 0 0 1 0 0 0 1 0 0 0',
+                                                    b'1 0 0 0 1 0 0 0 1 20 20 0')
+                    self.assertEqual(after.read(name), expected)
+
+    def test_placement_rejects_an_already_moved_or_rotated_fixture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = root / "original.3mf"
+            write_project(original)
+            moved = root / "moved.3mf"
+            CLI.place_native_project(original, moved)
+            with self.assertRaisesRegex(ValueError, "native origin instance"):
+                CLI.place_native_project(moved, root / "twice.3mf")
+            self.assertFalse((root / "twice.3mf").exists())
+            with self.assertRaisesRegex(ValueError, "preserve the original"):
+                CLI.place_native_project(original, original)
+
     def test_prepare_keeps_paths_valid_after_launcher_changes_working_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -116,7 +152,8 @@ class PackagedCliContracts(unittest.TestCase):
             (package / "000-PlanePath.bat").write_text("synthetic launcher fixture", encoding="utf-8")
             target = {"repository": "fixture/repository", "source_merge_sha": SOURCE,
                       "source_tree_sha": "c" * 40, "source_run_id": 1, "source_run_attempt": 1,
-                      "lua_revision": "fixture-profile", "lua_static_archive_sha256": "d" * 64}
+                      "lua_revision": "fixture-profile", "lua_static_archive_sha256": "d" * 64,
+                      "project_recipe": {"build_instance_translation_mm": [20, 20, 0]}}
             manifest = {"schema": 1, "repository": target["repository"], "source_commit": SOURCE,
                         "source_tree": target["source_tree_sha"], "workflow_run": "1",
                         "workflow_attempt": "1", "architecture": "x64",
@@ -192,7 +229,7 @@ class PackagedCliContracts(unittest.TestCase):
             CLI.write_json(root / "cli-exits.json",
                            [{"pattern": case["pattern"], "exit_code": 0}])
             project.write_bytes(b"changed")
-            with self.assertRaisesRegex(ValueError, "unchanged native project"):
+            with self.assertRaisesRegex(ValueError, "unchanged qualified project"):
                 CLI.collect(root)
 
 

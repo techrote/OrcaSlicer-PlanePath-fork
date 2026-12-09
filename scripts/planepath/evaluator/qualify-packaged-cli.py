@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Qualify an already built evaluator against native projects from the same source.
 
-This harness never rebuilds the application or edits the projects. The prepare
+This harness never rebuilds the application. It preserves the original native
+projects and records explicit placed copies for on-bed CLI export. The prepare
 phase verifies identity and records the exact inputs; collect requires successful
 CLI exits and accounts for the new linear G-code. Physical acceptance is not
 inferred from this check.
@@ -44,6 +45,65 @@ def write_json(path: Path, value) -> None:
 def exact(value, expected, label: str) -> None:
     if value != expected:
         raise ValueError(f"{label} mismatch: expected {expected!r}, found {value!r}")
+
+
+def place_native_project(source: Path, destination: Path) -> dict:
+    """Place the known single-instance origin fixture; preserve every setting and mesh byte."""
+    if source.resolve() == destination.resolve():
+        raise ValueError("placement must preserve the original native project")
+    original_sha = sha256(source)
+    member = "3D/3dmodel.model"
+    with zipfile.ZipFile(source) as archive:
+        if len(archive.namelist()) != len(set(archive.namelist())):
+            raise ValueError("native project has duplicate ZIP entries")
+        if archive.getinfo(member).file_size > 16 * 1024 * 1024:
+            raise ValueError("native model XML exceeds fixture bound")
+        original = archive.read(member)
+        text = original.decode("utf-8")
+        model = ET.fromstring(original)
+        exact(model.attrib.get("unit"), "millimeter", "native model units")
+        ns = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
+        items = model.findall(ns + "build/" + ns + "item")
+        if len(items) != 1:
+            raise ValueError("placement recipe requires one native build instance")
+        before_text = items[0].attrib.get("transform", "")
+        before = [float(token) for token in before_text.split()]
+        exact(before, [1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.],
+              "unrotated native origin instance")
+        item_matches = list(re.finditer(r"<item\b[^>]*>", text))
+        if len(item_matches) != 1:
+            raise ValueError("expected one directly editable native build item")
+        item = item_matches[0]
+        attr = re.search(r'\btransform="([^"]*)"', item.group())
+        if attr is None or attr.group(1) != before_text:
+            raise ValueError("native build transform is not explicitly represented")
+        tokens = before_text.split()
+        tokens[9], tokens[10] = "20", "20"
+        after_text = " ".join(tokens)
+        start, end = item.start() + attr.start(1), item.start() + attr.end(1)
+        modified = (text[:start] + after_text + text[end:]).encode("utf-8")
+        with zipfile.ZipFile(destination, "x") as output:
+            for info in archive.infolist():
+                if info.file_size > 16 * 1024 * 1024:
+                    raise ValueError("native project member exceeds fixture bound")
+                data = modified if info.filename == member else archive.read(info)
+                output.writestr(info, data)
+    with zipfile.ZipFile(source) as before_zip, zipfile.ZipFile(destination) as after_zip:
+        exact(before_zip.namelist(), after_zip.namelist(), "placed project ZIP members")
+        for name in before_zip.namelist():
+            if name != member:
+                exact(before_zip.read(name), after_zip.read(name), "unchanged project member " + name)
+        exact(after_zip.read(member), modified, "one-transform placed model XML")
+    exact(sha256(source), original_sha, "unchanged native origin project")
+    return {
+        "source_project_sha256": original_sha, "placed_project_sha256": sha256(destination),
+        "changed_member": member, "build_instance": 0, "translation_mm": [20.0, 20.0, 0.0],
+        "before_transform": before, "after_transform": [float(token) for token in tokens],
+        "mesh_orientation_settings_and_package_parameters_unchanged": True,
+        "reason": ("The native origin fixture's unchanged default skirt reaches -2.204mm. "
+                   "This explicit instance translation places the same fixture inside its configured bed."),
+        "note": "Only the build transform token changes; other XML/member bytes are preserved. ZIP compression may differ.",
+    }
 
 
 def project_identity(path: Path, source_commit: str, selection: str) -> dict:
@@ -197,6 +257,8 @@ def gcode_metrics(text: str) -> dict:
 
 def prepare(target_path: Path, package: Path, evidence: Path, output: Path) -> None:
     target = read_json(target_path)
+    exact(target.get("project_recipe"), {"build_instance_translation_mm": [20, 20, 0]},
+          "explicit placed-project recipe")
     package, evidence = package.resolve(strict=True), evidence.resolve(strict=True)
     # The launcher changes cwd to the package; every invocation path must be absolute.
     output = output.resolve()
@@ -226,6 +288,8 @@ def prepare(target_path: Path, package: Path, evidence: Path, output: Path) -> N
     rows = native.get("rows", [])
     cases = []
     output.mkdir(parents=True, exist_ok=False)
+    placed_directory = output / "placed-projects"
+    placed_directory.mkdir()
     for pattern in PATTERNS:
         matches = [row for row in rows if row.get("pattern") == pattern]
         if len(matches) != 1:
@@ -236,13 +300,19 @@ def prepare(target_path: Path, package: Path, evidence: Path, output: Path) -> N
         selection = row["selection"]
         if not re.fullmatch(re.escape(pattern) + r"@[A-Za-z0-9._+-]+#[0-9a-f]{64}", selection):
             raise ValueError("native evidence lacks an exact package/version/content pin")
-        project = evidence / (slug + "-project.3mf")
-        invocation = project_identity(project, expected, selection)
+        native_project = evidence / (slug + "-project.3mf")
+        invocation = project_identity(native_project, expected, selection)
+        project = placed_directory / (slug + "-placed.3mf")
+        placement = place_native_project(native_project, project)
+        exact(project_identity(project, expected, selection), invocation,
+              "unchanged placed package selections and parameters")
         destination = output / slug
         destination.mkdir()
         cases.append({
             "pattern": pattern, "selection": selection,
             "project": str(project), "project_sha256": sha256(project),
+            "source_native_project": str(native_project),
+            "source_native_project_sha256": sha256(native_project), "placement_recipe": placement,
             "invocation": invocation, "output": str(destination),
             "log": str(output / (slug + "-cli.log")),
             "native_reference_metrics": row.get("reloaded_project_metrics", {}),
@@ -258,7 +328,9 @@ def prepare(target_path: Path, package: Path, evidence: Path, output: Path) -> N
         "physical_manufacturing_acceptance": False, "cases": cases,
     }
     write_json(output / "invocation.json", plan)
-    print(f"Verified exact inputs for {len(cases)} packaged CLI slices from {expected}")
+    write_json(output / "placement-recipes.json",
+               {case["pattern"]: case["placement_recipe"] for case in cases})
+    print(f"Verified exact source inputs and explicit placed copies for {len(cases)} CLI slices from {expected}")
 
 
 def collect(output: Path) -> None:
@@ -276,7 +348,10 @@ def collect(output: Path) -> None:
         try:
             if status is None or status.get("exit_code") != 0:
                 raise ValueError("packaged CLI did not exit successfully")
-            exact(sha256(Path(case["project"])), case["project_sha256"], "unchanged native project")
+            exact(sha256(Path(case["project"])), case["project_sha256"], "unchanged qualified project")
+            if "source_native_project" in case:
+                exact(sha256(Path(case["source_native_project"])), case["source_native_project_sha256"],
+                      "unchanged original native project")
             gcode = Path(case["output"]) / "plate_1.gcode"
             if not gcode.is_file() or gcode.stat().st_size == 0:
                 raise ValueError("packaged CLI did not produce a new plate_1.gcode")

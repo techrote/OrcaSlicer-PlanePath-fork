@@ -131,7 +131,7 @@ def prepare(target_path: Path, package: Path, evidence: Path, required_cli: Path
                "mandatory CLI workflow run")
     for key in ("source_run_id", "source_run_attempt", "source_head_sha", "source_merge_sha",
                 "source_tree_sha", "portable_artifact_id", "portable_artifact_digest",
-                "evidence_artifact_id", "evidence_artifact_digest"):
+                "evidence_artifact_id", "evidence_artifact_digest", "project_recipe"):
         CORE.exact(previous["target"].get(key), target.get(key), "mandatory CLI target " + key)
     previous_cases = {case["pattern"]: case for case in previous["cases"]}
     CORE.exact(set(previous_cases), set(CORE.PATTERNS), "mandatory CLI patterns")
@@ -148,8 +148,12 @@ def prepare(target_path: Path, package: Path, evidence: Path, required_cli: Path
     selection = row["selection"]
     if not re.fullmatch(re.escape(PACKAGE_ID) + r"@1\.0\.1#[0-9a-f]{64}", selection):
         raise ValueError("the recipe requires the exact qualified spiral 1.0.1 package")
-    original = (evidence / "rectangular-spiral-project.3mf").resolve(strict=True)
-    invocation = CORE.project_identity(original, plan["source_commit"], selection)
+    native_original = (evidence / "rectangular-spiral-project.3mf").resolve(strict=True)
+    invocation = CORE.project_identity(native_original, plan["source_commit"], selection)
+    original = (output / "placed-projects/rectangular-spiral-placed.3mf").resolve()
+    placement = CORE.place_native_project(native_original, original)
+    CORE.exact(CORE.project_identity(original, plan["source_commit"], selection), invocation,
+               "unchanged placed spiral selections and parameters")
     derived = (output / "rectangular-spiral-solid-direction-0.3mf").resolve()
     change = derive_project(original, derived)
     CORE.exact(CORE.project_identity(derived, plan["source_commit"], selection), invocation,
@@ -163,11 +167,15 @@ def prepare(target_path: Path, package: Path, evidence: Path, required_cli: Path
         cases.append({
             "pattern": PACKAGE_ID + "/" + label, "package_id": PACKAGE_ID, "recipe": label,
             "selection": selection, "project": str(project), "project_sha256": CORE.sha256(project),
+            "source_native_project": str(native_original),
+            "source_native_project_sha256": CORE.sha256(native_original),
             "invocation": invocation, "solid_infill_direction": angle,
             "output": str(destination), "log": str((output / (label + "-cli.log")).resolve()),
         })
     plan["cases"] = cases
     plan["recipe_change"] = change
+    plan["shared_placement_recipe"] = placement
+    CORE.write_json(output / "spiral-placement-recipe.json", placement)
     plan["required_cli_report_sha256"] = CORE.sha256(previous_reports[0])
     plan["experiment"] = "Single solid_infill_direction setting, native rectangular-spiral fixture"
     plan["scope"] = ("This paired experiment measures complete emitted G-code on this fixture only. "
