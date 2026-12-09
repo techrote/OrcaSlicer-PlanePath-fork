@@ -64,10 +64,13 @@ geometry cannot be printed.
 
 Whole-open-path clipping can also collapse retraced occurrences. For a
 source-ordered programmable path, the per-segment implementation deliberately
-retains all requested visits. Every imported package uses the bounded helper, including a package declaring
-optimizable ordering; native chaining may then reorder those already clipped
-paths. Native pattern clipping and the trusted optimizable built-in reference
-continue to use their existing bulk path.
+retains all requested visits. Imported ABI 1 packages must declare source-order preservation. The registry
+rejects optimizable ordering for imported packages, and the fill adapter checks
+that policy again before configuration. This also prevents a bounded clipped
+result from entering unbounded native path optimization. Imported packages and
+ordered built-ins use the bounded helper and retain its traversal order. Native
+pattern clipping and the trusted optimizable built-in reference continue to use
+their existing bulk path.
 
 ## Qualification
 
