@@ -1,0 +1,279 @@
+name: PlanePath native artifact failure diagnosis
+
+on:
+  push:
+    branches: ['renaissance/programmable-native-artifacts-001']
+    paths: ['.github/workflows/planepath_native_artifact_diagnostic.yml']
+  workflow_dispatch:
+    inputs:
+      built_commit:
+        type: string
+        default: 'a233c5459f31dd177f4d1013bdd28b8ae4c39214'
+      build_run_id:
+        type: string
+        default: '48193234971'
+      build_job_id:
+        type: string
+        default: '147932086421'
+      artifact_id:
+        type: string
+        default: '16235594609'
+      artifact_bytes:
+        type: string
+        default: '263485340'
+      artifact_sha256:
+        type: string
+        default: '9f202037d63155091e802b965f7a69420e87007d00e799195506ff3c5f54be61'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BUILT_COMMIT: ${{ inputs.built_commit || 'a233c5459f31dd177f4d1013bdd28b8ae4c39214' }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id || '48193234971' }}
+      BUILD_JOB_ID: ${{ inputs.build_job_id || '147932086421' }}
+      ARTIFACT_ID: ${{ inputs.artifact_id || '16235594609' }}
+      ARTIFACT_BYTES: ${{ inputs.artifact_bytes || '263485340' }}
+      ARTIFACT_SHA256: ${{ inputs.artifact_sha256 || '9f202037d63155091e802b965f7a69420e87007d00e799195506ff3c5f54be61' }}
+      HARNESS_COMMIT: ${{ github.sha }}
+      HARNESS_RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Checkout resources and test commands from the actual compiled source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BUILT_COMMIT }}
+          sparse-checkout: |
+            .github
+            scripts
+            tests
+            resources
+            examples
+      - name: Verify build custody and download the exact test archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, zipfile
+          from pathlib import Path
+          repo = os.environ["GITHUB_REPOSITORY"]
+          built = os.environ["BUILT_COMMIT"]
+          harness = os.environ["HARNESS_COMMIT"]
+          def require(ok, message):
+              if not ok:
+                  raise RuntimeError(message)
+          require(re.fullmatch(r"[0-9a-f]{40}", built), "built commit must be a full SHA")
+          require(re.fullmatch(r"[0-9a-f]{64}", os.environ["ARTIFACT_SHA256"]), "invalid archive SHA256")
+          for key in ("BUILD_RUN_ID", "BUILD_JOB_ID", "ARTIFACT_ID", "ARTIFACT_BYTES"):
+              require(re.fullmatch(r"[1-9][0-9]*", os.environ[key]), "invalid numeric " + key)
+          run_id = int(os.environ["BUILD_RUN_ID"])
+          job_id = int(os.environ["BUILD_JOB_ID"])
+          artifact_id = int(os.environ["ARTIFACT_ID"])
+          def api(path):
+              return json.loads(subprocess.check_output(["gh", "api", "repos/" + repo + "/" + path]))
+          artifact = api("actions/artifacts/" + str(artifact_id))
+          run = api("actions/runs/" + str(run_id))
+          job = api("actions/jobs/" + str(job_id))
+          require(artifact["workflow_run"]["id"] == run_id, "artifact belongs to a different build run")
+          require(job["run_id"] == run_id, "build job belongs to a different run")
+          require(not artifact["expired"], "source artifact expired")
+          require(artifact["name"] == built + "-tests-linux-x86_64", "artifact name does not bind the compiled source")
+          require(artifact["size_in_bytes"] == int(os.environ["ARTIFACT_BYTES"]), "artifact size differs")
+          expected_digest = "sha256:" + os.environ["ARTIFACT_SHA256"]
+          require(artifact.get("digest") == expected_digest, "API artifact digest differs")
+          require(job["name"].startswith("Build Linux x86_64"), "artifact build job is not the Linux leg")
+          steps = {step["name"]: step for step in job["steps"]}
+          for name in ("Build slicer and tests", "Upload Test Artifact"):
+              require(steps.get(name, {}).get("conclusion") == "success", "required build step did not succeed: " + name)
+          source_commit = api("git/commits/" + built)
+          head_commit = api("git/commits/" + run["head_sha"])
+          source_tree = source_commit["tree"]["sha"]
+          require(source_tree == head_commit["tree"]["sha"], "compiled merge tree differs from build head")
+          checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          checkout_tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+          require(checkout == built and checkout_tree == source_tree, "resource checkout differs from compiled source")
+          archive = Path(os.environ["RUNNER_TEMP"]) / ("planepath-native-" + str(artifact_id) + ".zip")
+          with archive.open("wb") as output:
+              subprocess.run(["gh", "api", "repos/" + repo + "/actions/artifacts/" + str(artifact_id) + "/zip"],
+                             stdout=output, check=True)
+          actual_digest = hashlib.file_digest(archive.open("rb"), "sha256").hexdigest()
+          require(actual_digest == os.environ["ARTIFACT_SHA256"], "downloaded archive digest differs")
+          require(archive.stat().st_size == int(os.environ["ARTIFACT_BYTES"]), "downloaded archive size differs")
+          with zipfile.ZipFile(archive) as package:
+              require(package.namelist() == ["build_tests.tar"], "unexpected test artifact payload")
+              package.extract("build_tests.tar", ".")
+          provenance = {
+              "schema": 1,
+              "qualification_scope": "targeted debugger replay of a failed native test; no slicer rebuild",
+              "built_source_commit": built,
+              "built_source_tree": source_tree,
+              "built_head_commit": run["head_sha"],
+              "build_run_id": run_id,
+              "build_job_id": job_id,
+              "build_compile_step": steps["Build slicer and tests"]["conclusion"],
+              "build_artifact_step": steps["Upload Test Artifact"]["conclusion"],
+              "harness_source_commit": harness,
+              "harness_run_id": os.environ["HARNESS_RUN_ID"],
+              "harness_workflow": ".github/workflows/planepath_native_artifact_diagnostic.yml",
+              "artifact_id": artifact_id,
+              "artifact_name": artifact["name"],
+              "artifact_sha256": actual_digest,
+              "artifact_bytes": archive.stat().st_size,
+              "test_subprocess_GITHUB_SHA": built,
+              "test_resource_checkout": checkout,
+              "test_configuration": "Release",
+              "focused_command": "bash scripts/planepath/run-tests.sh build/tests Release",
+              "full_command": "scripts/run_unit_tests.sh build/tests Release"
+          }
+          Path("native-artifact-provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
+          print(json.dumps(provenance, indent=2))
+          PY
+          tar -xf build_tests.tar
+      - name: Install the normal native-test system dependencies
+        uses: ./.github/actions/apt-install-deps
+      - uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: "~4.3.0"
+          useLocalCache: true
+          useCloudCache: true
+      - name: Summarize the already generated native evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import collections, csv, hashlib, io, json, os, subprocess, sys, zipfile
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          repo=os.environ["GITHUB_REPOSITORY"]
+          evidence_id=16240630877
+          expected="7c2e2aefabe86377c0ef2362bc001f82903b9b543be18ddd6763a8e43262acf7"
+          def api(path):
+              return json.loads(subprocess.check_output(["gh","api","repos/"+repo+"/"+path]))
+          metadata=api("actions/artifacts/"+str(evidence_id))
+          assert metadata["workflow_run"]["id"]==48208609024, "evidence run differs"
+          assert metadata.get("digest")=="sha256:"+expected, "evidence API digest differs"
+          data=subprocess.check_output(["gh","api","repos/"+repo+"/actions/artifacts/"+str(evidence_id)+"/zip"])
+          assert hashlib.sha256(data).hexdigest()==expected, "evidence download digest differs"
+          with zipfile.ZipFile(io.BytesIO(data)) as prior:
+              custody=json.loads(prior.read("native-artifact-provenance.json"))
+              assert custody["built_source_commit"]==os.environ["BUILT_COMMIT"], "evidence source differs"
+              members=[name for name in prior.namelist() if name.endswith("/geometry-metrics.json")]
+              assert len(members)==1, "native geometry report absent or ambiguous"
+              metrics_bytes=prior.read(members[0])
+              report=json.loads(metrics_bytes)
+              assert report["source_commit"]==os.environ["BUILT_COMMIT"], "geometry source differs"
+              Path("prior-geometry-metrics.json").write_bytes(metrics_bytes)
+              rows=report["rows"]
+              counts=collections.Counter(row["pattern"] for row in rows)
+              outside=[row for row in rows if row.get("outside_centerline_mm",0)>0]
+              summary={
+                  "evidence_artifact_id":evidence_id,
+                  "source_commit":report["source_commit"],
+                  "geometry_sha256":hashlib.sha256(metrics_bytes).hexdigest(),
+                  "rows":len(rows),
+                  "counts_by_pattern":dict(sorted(counts.items())),
+                  "coverage_min":min(row["coverage_fraction"] for row in rows),
+                  "coverage_max":max(row["coverage_fraction"] for row in rows),
+                  "positive_outside_region_rows":len(outside),
+                  "max_outside_centerline_mm":max(row.get("outside_centerline_mm",0) for row in rows),
+                  "geometrically_invalid_rows":sum(not row.get("geometrically_valid",False) for row in rows),
+                  "physical_manufacturing_acceptance":report.get("physical_manufacturing_acceptance")
+              }
+              print("NATIVE_GEOMETRY_SUMMARY "+json.dumps(summary,sort_keys=True))
+              Path("prior-geometry-summary.json").write_text(json.dumps(summary,indent=2)+"\n")
+              fields=["fixture","pattern","coverage_fraction","fragments","ordered_fragment_travel_mm",
+                      "path_length_mm","extrusion_volume_mm3","longest_contiguous_fraction"]
+              selected=[row for row in rows if row["fixture"] in ("rectangle","hole","thin-frame")
+                        and row["requested_angle_radians"]==0 and row["density"]==1]
+              output=io.StringIO()
+              writer=csv.DictWriter(output,fields,extrasaction="ignore")
+              writer.writeheader()
+              writer.writerows(selected)
+              print("NATIVE_GEOMETRY_SELECTED_CSV_BEGIN\n"+output.getvalue()+"NATIVE_GEOMETRY_SELECTED_CSV_END")
+              Path("prior-geometry-selected.csv").write_text(output.getvalue())
+              for member in prior.namelist():
+                  if not member.endswith(".3mf"):
+                      continue
+                  with zipfile.ZipFile(io.BytesIO(prior.read(member))) as project:
+                      for name in project.namelist():
+                          if not name.endswith(".model"):
+                              continue
+                          tree=ET.fromstring(project.read(name))
+                          points=[tuple(float(node.attrib[key]) for key in ("x","y","z"))
+                                  for node in tree.iter() if node.tag.rsplit("}",1)[-1]=="vertex"]
+                          if points:
+                              details={"project":member,"model_xml":name,"vertices":len(points),
+                                       "raw_vertex_bbox_min":[min(p[k] for p in points) for k in range(3)],
+                                       "raw_vertex_bbox_max":[max(p[k] for p in points) for k in range(3)],
+                                       "build_item_transforms":[node.attrib.get("transform","identity")
+                                           for node in tree.iter() if node.tag.rsplit("}",1)[-1]=="item"]}
+                              print("SERIALIZED_3MF_GEOMETRY "+json.dumps(details,sort_keys=True))
+          PY
+      - name: Obtain an exact-binary debugger stack for the failed project test
+        timeout-minutes: 15
+        shell: bash
+        env:
+          PLANEPATH_EVIDENCE_DIR: ${{ github.workspace }}/planepath-evidence
+        run: |
+          set -euo pipefail
+          command -v gdb >/dev/null || sudo apt-get install --no-install-recommends --yes gdb
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          from pathlib import Path
+          name="Pinned scripts complete ordinary multilayer slicing and G-code export"
+          plan=json.loads(subprocess.check_output([
+              "ctest","--test-dir","build/tests","-C","Release","--show-only=json-v1",
+              "-R","^"+re.escape(name)+"$"],text=True))
+          assert len(plan["tests"])==1, "expected exactly one existing native test"
+          test=plan["tests"][0]
+          command=test["command"]
+          properties={prop["name"]:prop["value"] for prop in test["properties"]}
+          working=properties["WORKING_DIRECTORY"]
+          assert Path(working).is_dir() and Path(command[0]).is_file(), "compiled testcase paths differ"
+          provenance=json.loads(Path("native-artifact-provenance.json").read_text())
+          provenance["diagnostic_test"]={"name":name,"working_directory":working,"original_ctest_command":command}
+          Path("native-artifact-provenance.json").write_text(json.dumps(provenance,indent=2)+"\n")
+          print("EXACT_CTEST_REPLAY "+json.dumps(provenance["diagnostic_test"]),flush=True)
+          env=dict(os.environ)
+          env["GITHUB_SHA"]=os.environ["BUILT_COMMIT"]
+          debugger=["gdb","--batch","--return-child-result",
+                    "-ex","set pagination off","-ex","set print elements 20",
+                    "-ex","run","-ex","bt full","-ex","thread apply all bt 30",
+                    "--args"]+command
+          result=subprocess.run(debugger,cwd=working,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+          Path("unit-test-output.log").write_text(result.stdout)
+          print(result.stdout,flush=True)
+          print("GDB_EXIT_STATUS "+str(result.returncode),flush=True)
+          sys.exit(result.returncode)
+          PY
+      - name: Annotate native test failures
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -f unit-test-output.log ]]; then
+            python3 scripts/planepath/ci-annotate-failures.py unit-test-output.log
+          fi
+      - name: Preserve logs, source custody, and generated native evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: planepath-native-diagnostic-built-${{ env.BUILT_COMMIT }}-harness-${{ github.sha }}
+          path: |
+            native-artifact-provenance.json
+            native-test-cmake-version.log
+            prior-geometry-metrics.json
+            prior-geometry-summary.json
+            prior-geometry-selected.csv
+            unit-test-output.log
+            ctest_results.xml
+            planepath-evidence
+            build/tests/**/Testing/Temporary/*.log
+          retention-days: 14
+          if-no-files-found: warn
