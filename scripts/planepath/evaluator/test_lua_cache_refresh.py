@@ -76,6 +76,14 @@ class LuaCacheRefreshTests(unittest.TestCase):
         self.commit("vendored source")
         self.assertFalse(REFRESH.compatible_dependency_scope(self.source, self.base)[0])
 
+    def test_moving_non_lua_input_into_lua_directory_requires_full_build(self):
+        self.new_recipe()
+        (self.source / "deps/Other.cmake").rename(self.source / "deps/Lua/Other.cmake")
+        self.commit("move unrelated dependency into Lua")
+        eligible, reason = REFRESH.compatible_dependency_scope(self.source, self.base)
+        self.assertFalse(eligible)
+        self.assertIn("deps/Other.cmake", reason)
+
     def test_reset_removes_release_debug_and_metadata_without_touching_other_dependencies(self):
         self.new_recipe()
         original = REFRESH.other_dependency_inventory(self.prefix)
