@@ -59,5 +59,31 @@
     "ubsan": "passed with halt_on_error=1",
     "lsan": "not run: LeakSanitizer rejects the traced execution environment"
   },
-  "physical_manufacturing_acceptance": false
+  "physical_manufacturing_acceptance": false,
+  "quota_sized_adversarial_case": {
+    "quota_sized_hole_case": "pass",
+    "source_points": 100000,
+    "source_segments": 99999,
+    "boundary_vertices": 36,
+    "pair_work": 3599964,
+    "native_calls": 11112,
+    "output_points_before_rejection": 200000,
+    "output_fragments_before_rejection": 100000,
+    "caller_output_preserved": true,
+    "elapsed_ms": 120.297,
+    "diagnostic": "Ordered PlanePath clipping: output point limit exceeded"
+  },
+  "quota_sized_adversarial_case_sanitized": {
+    "quota_sized_hole_case": "pass",
+    "source_points": 100000,
+    "source_segments": 99999,
+    "boundary_vertices": 36,
+    "pair_work": 3599964,
+    "native_calls": 11112,
+    "output_points_before_rejection": 200000,
+    "output_fragments_before_rejection": 100000,
+    "caller_output_preserved": true,
+    "elapsed_ms": 1135.48,
+    "diagnostic": "Ordered PlanePath clipping: output point limit exceeded"
+  }
 }

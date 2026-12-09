@@ -192,3 +192,29 @@ TEST_CASE("Ordered clipping applies the actual vendored Clipper2 coordinate doma
         Catch::Matchers::ContainsSubstring("native clipping range"));
     CHECK(statistics.native_calls==0);
 }
+
+TEST_CASE("Quota-sized repeated hole crossings reject excessive clipped expansion atomically",
+          "[ScriptedPathClipping][Security]")
+{
+    ExPolygon region(Polygon(Points{{0,0},{1000,0},{1000,100},{0,100}}));
+    for (coord_t i=0; i<8; ++i) {
+        const coord_t x=80+i*100;
+        region.holes.emplace_back(Points{{x,40},{x,60},{x+40,60},{x+40,40}});
+    }
+    Points source;
+    source.reserve(100000);
+    for (std::size_t i=0; i<100000; ++i)
+        source.emplace_back(i%2 ? 1020 : -20,50);
+
+    OrderedPathClipStatistics statistics;
+    Polylines retained{Polyline(Points{{1,2},{3,4}})};
+    REQUIRE_THROWS_WITH(
+        retained=clip_ordered_script_paths({Polyline(std::move(source))},region,{},{},&statistics),
+        Catch::Matchers::ContainsSubstring("output point limit exceeded"));
+    require_sequence(retained,{Points{{1,2},{3,4}}});
+    CHECK(statistics.source_points==100000);
+    CHECK(statistics.segment_boundary_pairs==3599964);
+    CHECK(statistics.native_calls==11112);
+    CHECK(statistics.output_points==200000);
+    CHECK(statistics.output_fragments==100000);
+}

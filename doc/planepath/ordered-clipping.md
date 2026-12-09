@@ -110,3 +110,10 @@ and all four sizes under AddressSanitizer and UndefinedBehaviorSanitizer.
 LeakSanitizer could not run in the traced local environment; it is not reported
 as passing. The retained [probe report](qualification/ordered-clip-probe-2e0a12e3.json)
 records source hashes, compiler, exact counts and one measured run.
+
+A separate default-limit adversarial case supplied exactly 100,000 source points
+repeatedly crossing eight holes. The helper rejected expansion after 11,112
+native calls, at 200,000 locally accumulated points and 100,000 fragments,
+without replacing the caller's existing output. It completed this rejection in
+120 ms uninstrumented and 1.14 s with ASan/UBSan on the measured host. This case
+uses the real default ceilings, not artificially lowered test quotas.
