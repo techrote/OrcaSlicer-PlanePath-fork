@@ -8,22 +8,22 @@ on:
     inputs:
       built_commit:
         type: string
-        default: '04854b9222cda397c61868d51621bad288d8fd3f'
+        default: '720b985b6e77df36cd0371f6422f9cb6e258688f'
       build_run_id:
         type: string
-        default: '48212492029'
+        default: '48215586852'
       build_job_id:
         type: string
-        default: '147992207212'
+        default: '148002796844'
       artifact_id:
         type: string
-        default: '16242795238'
+        default: '16241389641'
       artifact_bytes:
         type: string
-        default: '263677694'
+        default: '263677960'
       artifact_sha256:
         type: string
-        default: 'cc48187325749ca290f18dc7f3ea3f8c95a2968657f23476eeab48fa40782868'
+        default: '20770a143791affe37ffd13def027840c67ac1055de172fa86b27b194c13de05'
 
 permissions:
   contents: read
@@ -34,12 +34,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      BUILT_COMMIT: ${{ inputs.built_commit || '04854b9222cda397c61868d51621bad288d8fd3f' }}
-      BUILD_RUN_ID: ${{ inputs.build_run_id || '48212492029' }}
-      BUILD_JOB_ID: ${{ inputs.build_job_id || '147992207212' }}
-      ARTIFACT_ID: ${{ inputs.artifact_id || '16242795238' }}
-      ARTIFACT_BYTES: ${{ inputs.artifact_bytes || '263677694' }}
-      ARTIFACT_SHA256: ${{ inputs.artifact_sha256 || 'cc48187325749ca290f18dc7f3ea3f8c95a2968657f23476eeab48fa40782868' }}
+      BUILT_COMMIT: ${{ inputs.built_commit || '720b985b6e77df36cd0371f6422f9cb6e258688f' }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id || '48215586852' }}
+      BUILD_JOB_ID: ${{ inputs.build_job_id || '148002796844' }}
+      ARTIFACT_ID: ${{ inputs.artifact_id || '16241389641' }}
+      ARTIFACT_BYTES: ${{ inputs.artifact_bytes || '263677960' }}
+      ARTIFACT_SHA256: ${{ inputs.artifact_sha256 || '20770a143791affe37ffd13def027840c67ac1055de172fa86b27b194c13de05' }}
       HARNESS_COMMIT: ${{ github.sha }}
       HARNESS_RUN_ID: ${{ github.run_id }}
     steps:
@@ -128,6 +128,7 @@ jobs:
               "test_subprocess_GITHUB_SHA": built,
               "test_resource_checkout": checkout,
               "test_configuration": "Release",
+              "project_preflight_command": "ctest --test-dir build/tests -C Release --no-tests=error -R exact ordinary multilayer/project test",
               "focused_command": "bash scripts/planepath/run-tests.sh build/tests Release",
               "full_command": "scripts/run_unit_tests.sh build/tests Release"
           }
@@ -142,6 +143,31 @@ jobs:
           cmakeVersion: "~4.3.0"
           useLocalCache: true
           useCloudCache: true
+      - name: Check the ordinary multilayer project export before the complete suite
+        id: project_preflight
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: bash
+        env:
+          PLANEPATH_EVIDENCE_DIR: ${{ github.workspace }}/planepath-project-preflight
+        run: |
+          set -euo pipefail
+          env GITHUB_SHA="$BUILT_COMMIT" ctest --test-dir build/tests -C Release --no-tests=error \
+            -R '^Pinned scripts complete ordinary multilayer slicing and G-code export$' \
+            --output-on-failure --output-junit "$GITHUB_WORKSPACE/project-preflight.xml" \
+            2>&1 | tee project-preflight.log
+      - name: Preserve the early project result for immediate diagnosis
+        if: always() && (steps.project_preflight.outcome == 'success' || steps.project_preflight.outcome == 'failure')
+        uses: actions/upload-artifact@v7
+        with:
+          name: planepath-project-preflight-built-${{ env.BUILT_COMMIT }}-harness-${{ github.sha }}
+          path: |
+            native-artifact-provenance.json
+            project-preflight.log
+            project-preflight.xml
+            planepath-project-preflight
+          retention-days: 14
+          if-no-files-found: error
       - name: Run the original focused gate and complete native unit suite
         timeout-minutes: 20
         shell: bash
@@ -156,6 +182,10 @@ jobs:
           env GITHUB_SHA="$BUILT_COMMIT" bash scripts/planepath/run-tests.sh build/tests Release 2>&1 | tee unit-test-output.log || rc=$?
           env GITHUB_SHA="$BUILT_COMMIT" scripts/run_unit_tests.sh build/tests Release 2>&1 | tee -a unit-test-output.log || rc=$?
           exit "$rc"
+      - name: Require the early project gate to pass
+        if: always() && steps.project_preflight.outcome == 'failure'
+        shell: bash
+        run: exit 1
       - name: Annotate native test failures
         if: failure()
         shell: bash
@@ -171,6 +201,8 @@ jobs:
           path: |
             native-artifact-provenance.json
             native-test-cmake-version.log
+            project-preflight.log
+            project-preflight.xml
             unit-test-output.log
             ctest_results.xml
             planepath-evidence
