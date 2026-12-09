@@ -112,6 +112,7 @@ def verify_effective_angle(text: str, expected: float) -> None:
 
 
 def prepare(target_path: Path, package: Path, evidence: Path, required_cli: Path, output: Path) -> None:
+    output = output.resolve()
     # Reuse every source, Lua, manifest and original-project check from the
     # mandatory gate. This writes only a fresh evidence directory.
     CORE.prepare(target_path, package, evidence, output)

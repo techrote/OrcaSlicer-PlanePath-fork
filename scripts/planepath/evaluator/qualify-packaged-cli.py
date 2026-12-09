@@ -198,6 +198,8 @@ def gcode_metrics(text: str) -> dict:
 def prepare(target_path: Path, package: Path, evidence: Path, output: Path) -> None:
     target = read_json(target_path)
     package, evidence = package.resolve(strict=True), evidence.resolve(strict=True)
+    # The launcher changes cwd to the package; every invocation path must be absolute.
+    output = output.resolve()
     expected = target["source_merge_sha"]
     if not SHA40.fullmatch(expected) or not SHA40.fullmatch(target["source_tree_sha"]):
         raise ValueError("target source commit/tree must be complete SHA-1 identities")

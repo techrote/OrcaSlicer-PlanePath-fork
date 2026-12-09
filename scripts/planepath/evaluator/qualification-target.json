@@ -13,5 +13,6 @@
   "portable_artifact_digest": "sha256:06c0e9ee6e88d2861fb84918e81d8ff63d3ea80b0c4340e939da388f216f68cc",
   "evidence_artifact_id": 16245299014,
   "evidence_artifact_name": "planepath-native-evidence-44571b2dc8dfccf5a44da48d6e71949e79613ca5-tests-windows-x64",
-  "evidence_artifact_digest": "sha256:93aa991ebd6ecb117c26e8c6fcb47d61addfea7f5904fed906d289168c0da4f1"
+  "evidence_artifact_digest": "sha256:93aa991ebd6ecb117c26e8c6fcb47d61addfea7f5904fed906d289168c0da4f1",
+  "harness_revision": 2
 }

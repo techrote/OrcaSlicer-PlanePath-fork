@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -104,6 +105,50 @@ class PackagedCliContracts(unittest.TestCase):
                 CLI.project_identity(path, "c" * 40, SELECTION)
             with self.assertRaisesRegex(ValueError, "script_pattern"):
                 CLI.project_identity(path, SOURCE, SELECTION.replace("1.0.0", "1.0.1"))
+
+    def test_prepare_keeps_paths_valid_after_launcher_changes_working_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            package, evidence = root / "package", root / "native"
+            package.mkdir()
+            evidence.mkdir()
+            (package / "orca-slicer.exe").write_bytes(b"synthetic custody fixture; never executed")
+            (package / "000-PlanePath.bat").write_text("synthetic launcher fixture", encoding="utf-8")
+            target = {"repository": "fixture/repository", "source_merge_sha": SOURCE,
+                      "source_tree_sha": "c" * 40, "source_run_id": 1, "source_run_attempt": 1,
+                      "lua_revision": "fixture-profile", "lua_static_archive_sha256": "d" * 64}
+            manifest = {"schema": 1, "repository": target["repository"], "source_commit": SOURCE,
+                        "source_tree": target["source_tree_sha"], "workflow_run": "1",
+                        "workflow_attempt": "1", "architecture": "x64",
+                        "entrypoint": "000-PlanePath.bat",
+                        "lua_profile": {"revision": target["lua_revision"],
+                                        "static_archive_sha256": target["lua_static_archive_sha256"]}}
+            CLI.write_json(package / "PLANEPATH-EVALUATOR.json", manifest)
+            rows = []
+            for pattern in CLI.PATTERNS:
+                selection = pattern + "@1.0.0#" + "b" * 64
+                slug = pattern.rsplit(".", 1)[-1]
+                write_project(evidence / (slug + "-project.3mf"), selection=selection)
+                rows.append({"pattern": pattern, "selection": selection, "native_project_roundtrip": True})
+            CLI.write_json(evidence / "gcode-metrics.json", {"source_commit": SOURCE, "rows": rows})
+            target_path = root / "target.json"
+            CLI.write_json(target_path, target)
+            previous_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                with redirect_stdout(io.StringIO()):
+                    CLI.prepare(target_path, package, evidence, Path("relative-output"))
+                plan = CLI.read_json(root / "relative-output/invocation.json")
+                os.chdir(package)  # Reproduce the actual launcher's deliberate cwd change.
+                self.assertTrue(Path(plan["entrypoint"]).is_absolute())
+                for case in plan["cases"]:
+                    for key in ("project", "output", "log"):
+                        self.assertTrue(Path(case[key]).is_absolute(), (key, case[key]))
+                    self.assertTrue(Path(case["project"]).is_file())
+                    self.assertTrue(Path(case["output"]).is_dir())
+                    self.assertTrue(Path(case["log"]).parent.is_dir())
+            finally:
+                os.chdir(previous_cwd)
 
     def test_collection_requires_successful_exit_and_real_positive_motion(self):
         with tempfile.TemporaryDirectory() as directory:
