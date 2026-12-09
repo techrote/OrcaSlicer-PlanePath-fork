@@ -1,4 +1,4 @@
-name: PlanePath Windows runtime crash diagnosis
+name: PlanePath Windows runtime fix verification
 on:
   push:
     branches: ['renaissance/programmable-runtime-diagnosis-001']
@@ -7,111 +7,43 @@ on:
 permissions:
   contents: read
 jobs:
-  reproduce:
-    name: Windows Release forensic run (${{ matrix.source }})
+  verify:
+    name: Uninstrumented Windows runtime (${{ matrix.config }})
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - source: cumulative
-            commit: 501bf9cb7a2cc2854addc42407cc134ff57fa6c9
-            isolate: none
-          - source: before-cancellation
-            commit: 602bb094c6dc3a46aa90e9647ffc07bdb7c7972d
-            isolate: none
-          - source: isolated-cancellation
-            commit: 501bf9cb7a2cc2854addc42407cc134ff57fa6c9
-            isolate: stopped
+        config: [Release, Debug]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.commit }}
+          ref: 21e634bf10951c20c97cb8a3aebc77e95287aaf8
           lfs: false
-      - name: Add diagnostic-only tracing and panic identification
-        shell: python
-        run: |
-          from pathlib import Path
-          test = Path('scripts/planepath/lua-runtime-tests/main.cpp')
-          text = test.read_text()
-          text = text.replace('#include <atomic>', r'''#include <atomic>
-          #include <csignal>
-          #include <cstdio>
-          #include <exception>
-          #define NOMINMAX
-          #include <windows.h>
-          #include <dbghelp.h>
-          #pragma comment(lib, "Dbghelp.lib")
-          static void forensic_stack(const char *reason) {
-              std::fprintf(stderr, "FORENSIC STACK: %s\n", reason);
-              HANDLE process = GetCurrentProcess();
-              SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
-              SymInitialize(process, nullptr, TRUE);
-              void *frames[48];
-              const USHORT count = CaptureStackBackTrace(0, 48, frames, nullptr);
-              alignas(SYMBOL_INFO) char storage[sizeof(SYMBOL_INFO) + 256] = {};
-              auto *symbol = reinterpret_cast<SYMBOL_INFO *>(storage);
-              symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
-              symbol->MaxNameLen = 255;
-              for (USHORT i = 0; i < count; ++i) {
-                  DWORD64 displacement = 0;
-                  if (SymFromAddr(process, reinterpret_cast<DWORD64>(frames[i]), &displacement, symbol))
-                      std::fprintf(stderr, "FRAME %u %s + %llu\n", i, symbol->Name, static_cast<unsigned long long>(displacement));
-                  else
-                      std::fprintf(stderr, "FRAME %u address=%p\n", i, frames[i]);
-              }
-              std::fflush(stderr);
-          }
-          ''')
-          text = text.replace('    ++cases;', '    ++cases;\n    std::fprintf(stderr, "CHECK %d %s: %s\\n", cases, ok ? "PASS" : "FAIL", reason);\n    std::fflush(stderr);', 1)
-          text = text.replace('int main()\n{', 'int main()\n{\n    std::signal(SIGABRT, [](int) { forensic_stack("SIGABRT"); });', 1)
-          text = text.replace('int main()\n{', 'int main()\n{\n    std::set_terminate([] { forensic_stack("std::terminate"); std::abort(); });', 1)
-          test.write_text(text)
-          runtime = Path('src/libslic3r/Script/ScriptRuntime.cpp')
-          text = runtime.read_text()
-          text = text.replace('#include <algorithm>', '#include <algorithm>\n#include <cstdio>')
-          anchor = '*static_cast<Frame **>(lua_getextraspace(L)) = &f;'
-          assert text.count(anchor) == 1
-          text = text.replace(anchor, anchor + r'''
-                      lua_atpanic(L, [](lua_State *state) -> int {
-                          std::size_t count = 0;
-                          const char *message = lua_type(state, -1) == LUA_TSTRING ? lua_tolstring(state, -1, &count) : nullptr;
-                          std::fprintf(stderr, "FORENSIC: unprotected Lua panic terminal=%d emitted=%zu message=%.*s\n",
-                              int(frame(state).terminal), frame(state).result->points.size(),
-                              int(std::min<std::size_t>(count, 160)), message ? message : "");
-                          std::fflush(stderr);
-                          return 0;
-                      });
-          ''', 1)
-          if '${{ matrix.isolate }}' == 'stopped':
-              text = text.replace('bool stopped(Frame &f) noexcept', '__declspec(noinline) bool stopped(Frame &f) noexcept', 1)
-          runtime.write_text(text)
-      - name: Build pinned Lua and runtime
+      - name: Build exact pp1 core and unchanged production harness
         shell: pwsh
         run: |
           git rev-parse HEAD | Out-File -Encoding utf8 source-commit.txt
-          cmake -S deps -B .diagnostic-deps -DPLANEPATH_LUA_ONLY=ON -DSLIC3R_CAD=OFF
+          cmake -S deps -B .verify-deps -DPLANEPATH_LUA_ONLY=ON -DSLIC3R_CAD=OFF
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build .diagnostic-deps --target dep_Lua --config Release --parallel 2
+          cmake --build .verify-deps --target dep_Lua --config ${{ matrix.config }} --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $prefix = Join-Path $env:GITHUB_WORKSPACE '.diagnostic-deps/OrcaSlicer_dep/usr/local'
-          cmake -S scripts/planepath/lua-runtime-tests -B .diagnostic-runtime -DPLANEPATH_LUA_PREFIX="$prefix" -DCMAKE_CXX_FLAGS="/DWIN32 /D_WINDOWS /W3 /GR /EHsc /Zi" -DCMAKE_EXE_LINKER_FLAGS="/DEBUG"
+          $prefix = Join-Path $env:GITHUB_WORKSPACE '.verify-deps/OrcaSlicer_dep/usr/local'
+          cmake -S scripts/planepath/lua-runtime-tests -B .verify-runtime -DPLANEPATH_LUA_PREFIX="$prefix"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build .diagnostic-runtime --config Release --parallel 2
+          cmake --build .verify-runtime --config ${{ matrix.config }} --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Execute traced hostile-input suite
+      - name: Execute all existing hostile-input and cancellation cases
         shell: pwsh
         run: |
-          ctest --test-dir .diagnostic-runtime -C Release -V 2>&1 | Tee-Object -FilePath runtime-diagnostic.log
+          ctest --test-dir .verify-runtime -C ${{ matrix.config }} -V --output-on-failure 2>&1 | Tee-Object -FilePath runtime-verification.log
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: planepath-runtime-diagnostic-${{ matrix.source }}
+          name: planepath-runtime-fixed-${{ matrix.config }}
+          include-hidden-files: true
           path: |
             source-commit.txt
-            runtime-diagnostic.log
-            .diagnostic-runtime/Testing/Temporary/LastTest.log
-            scripts/planepath/lua-runtime-tests/main.cpp
-            src/libslic3r/Script/ScriptRuntime.cpp
+            runtime-verification.log
+            .verify-runtime/Testing/Temporary/LastTest.log
