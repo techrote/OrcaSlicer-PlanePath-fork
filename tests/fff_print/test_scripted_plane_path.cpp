@@ -147,6 +147,7 @@ DynamicPrintConfig solid_config(const std::string &selection)
     config.set_deserialize_strict({{"sparse_infill_density","100%"},{"top_shell_layers",2},
         {"bottom_shell_layers",2},{"top_shell_thickness",0},{"bottom_shell_thickness",0},
         {"layer_height",0.2},{"initial_layer_print_height",0.2},
+        {"use_relative_e_distances",true},{"layer_change_gcode","G92 E0"},
         {"detect_narrow_internal_solid_infill",false},{"wall_loops",2}});
     for (const auto *key : {"top_surface_pattern","bottom_surface_pattern","internal_solid_infill_pattern"})
         config.set_deserialize_strict(key,"scriptedplanepath");

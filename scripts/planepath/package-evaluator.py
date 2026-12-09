@@ -146,7 +146,7 @@ def package(source: Path, output: Path, expected_sha: str, lua_prefix: Path | No
         '  echo Could not create the isolated PlanePath profile directory. 1>&2\r\n'
         '  exit /b 1\r\n'
         ')\r\n'
-        f'"%~dp0{executables[0].name}" --datadir "%~dp0userdata" %*\r\n'
+        f'"%~dp0{executables[0].name}" --datadir "%~dp0userdata" --logfile "%~dp0userdata\\cli.log" %*\r\n'
         "exit /b %errorlevel%\r\n"
     )
     (output / "000-PlanePath.bat").write_bytes(launcher.encode("utf-8"))

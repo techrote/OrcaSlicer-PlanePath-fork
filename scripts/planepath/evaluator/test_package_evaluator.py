@@ -1,4 +1,4 @@
-"""Behavioral checks for source-bound evaluator packaging; no executable is run."""
+"""Source custody contracts, plus a synthetic Windows launcher process check."""
 import importlib.util
 import json
 import os
@@ -79,6 +79,51 @@ class EvaluatorPackagingTests(unittest.TestCase):
         self.assertEqual(named | {"PLANEPATH-EVALUATOR.json"}, delivered)
         self.assertIn("PlanePath-examples/README.md", named)
         self.assertFalse((self.output / "userdata").exists())
+
+
+    @unittest.skipUnless(os.name == "nt", "Windows launcher process behavior")
+    def test_launcher_contains_cli_log_preserves_arguments_and_exit_status(self):
+        # Compile a tiny process fixture, not OrcaSlicer. The full application
+        # workflow separately runs the actual packaged executable.
+        compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+        self.assertTrue(compiler.is_file(), "Windows .NET Framework C# compiler is required")
+        stub = Path(self.temp.name) / "launcher_stub.cs"
+        stub.write_text("""using System;
+using System.IO;
+class LauncherFixture {
+    static int Main(string[] args) {
+        int log = Array.IndexOf(args, "--logfile");
+        int data = Array.IndexOf(args, "--datadir");
+        if (log < 0 || data < 0 || log + 1 >= args.Length || data + 1 >= args.Length)
+            return 65;
+        File.WriteAllText(args[log + 1], "synthetic CLI log fixture");
+        File.WriteAllLines(Path.Combine(args[data + 1], "launcher-arguments.txt"), args);
+        File.WriteAllText(Path.Combine(args[data + 1], "launcher-cwd.txt"), Environment.CurrentDirectory);
+        return args[args.Length - 1] == "--exit=37" ? 37 : 0;
+    }
+}
+""", encoding="utf-8")
+        compiled = subprocess.run([str(compiler), "/nologo", "/target:exe", "/debug-",
+                                   "/out:" + str(self.output / "orca-slicer.exe"), str(stub)],
+                                  capture_output=True, text=True)
+        self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+        self.build()
+        launcher = self.output / "000-PlanePath.bat"
+        comspec = os.environ["COMSPEC"]
+        command = f'"{comspec}" /d /s /c ""{launcher}" "sentinel path" --exit=37"'
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 37, result.stdout + result.stderr)
+        isolated = self.output / "userdata"
+        args = (isolated / "launcher-arguments.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(args, ["--datadir", str(isolated), "--logfile", str(isolated / "cli.log"),
+                                "sentinel path", "--exit=37"])
+        observed_cwd = Path((isolated / "launcher-cwd.txt").read_text(encoding="utf-8"))
+        self.assertTrue(observed_cwd.samefile(self.output), (observed_cwd, self.output))
+        self.assertEqual((isolated / "cli.log").read_text(encoding="utf-8"),
+                         "synthetic CLI log fixture")
+        self.assertFalse((self.output / "00000.log").exists())
+        verified = self.verifier()
+        self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
 
     def test_source_mismatch_rejected_before_writing_helpers(self):
         with self.assertRaises(ValueError):

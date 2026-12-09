@@ -523,6 +523,7 @@ jobs:
           try {
             & "$env:BUILD_DIR/OrcaSlicer/000-PlanePath.bat" --help
             if ($LASTEXITCODE -ne 0) { throw "The actual evaluator rejected its launcher arguments: $LASTEXITCODE" }
+            if (-not (Test-Path -LiteralPath (Join-Path $planePathSmokeProfile "cli.log") -PathType Leaf)) { throw "The actual evaluator did not create its isolated CLI log." }
           }
           finally {
             # Only the fresh, isolated smoke-test profile can exist here.
@@ -810,7 +811,7 @@ jobs:
           key: ${{ env.CCACHE_ENTRY }}
 
       - name: Drop older compiler cache entries
-        if: ${{ always() && steps.ccache_save.outcome == 'success' }}
+        if: ${{ always() && github.event_name != 'pull_request' && steps.ccache_save.outcome == 'success' }}
         # A read-only token (fork PRs) cannot delete; that only costs storage.
         # Older means a lower run id, so two runs finishing close together keep
         # the newer entry whichever of them cleans up last.

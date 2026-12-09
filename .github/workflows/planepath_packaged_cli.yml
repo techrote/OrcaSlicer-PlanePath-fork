@@ -110,6 +110,10 @@ jobs:
             catch {
               $_ | Out-String | Add-Content -LiteralPath $case.log
             }
+            $applicationLog = Join-Path (Split-Path -Parent $plan.entrypoint) 'userdata/cli.log'
+            if (Test-Path -LiteralPath $applicationLog -PathType Leaf) {
+              Copy-Item -LiteralPath $applicationLog -Destination ($case.log + '.application.log')
+            }
             $exits += [pscustomobject]@{
               pattern = $case.pattern
               exit_code = $code
