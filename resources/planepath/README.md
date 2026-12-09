@@ -37,8 +37,9 @@ native clipping decides which connector portions lie inside a printable region.
 Each package contains `pattern.json`, `main.lua` and this human-readable
 documentation. The manifest declares ABI 1, stable ID/version, metadata, traits,
 parameter schema and a bounded domain policy. Package discovery never executes
-Lua. The registry binds exact manifest/source content to its SHA-256 selection
-identity; changing a script cannot silently rebind an already pinned selection.
+Lua. The registry binds the canonical manifest and exact Lua source bytes to its
+SHA-256 selection identity; changing a script cannot silently rebind an already
+pinned selection.
 
 Scripts receive the requested rectangle in fill-aligned, density-adjusted grid
 coordinates. They do not receive world/printer XY. The host allows a finite output
@@ -64,9 +65,12 @@ needs too many points fails instead of being silently coarsened.
 The patterns include references, decorative paths and experiments in directional
 or spatially varying fill. Varying pitch and biased lane distributions deliberately
 change local geometric coverage. A solid-fill selection alone does not establish
-complete bead coverage for every decorative parameter choice. Use the native
-clipped evaluator and final slice preview to assess coverage, fragmentation,
-travel and extrusion.
+complete bead coverage for every decorative parameter choice. Requesting **100%
+infill density also does not guarantee complete width-swept coverage** for an
+arbitrary decorative script. No coverage target silently modifies, densifies or
+substitutes the authored path. Authors must assess the measured native coverage
+and final slice preview for their intended use, including local gaps,
+fragmentation, travel and extrusion.
 
 Raw continuity, lattice coverage, non-intersection and repeatability are
 computational geometry properties. They do not establish printability on a
@@ -124,16 +128,23 @@ at commit `3051be78615a06ec42719ffa169aecd9af3e724c` measured the default
 On Windows, one coordinate of sine ribbon differed by
 4.440892098500626e-16 grid units and one coordinate of layer braid differed by
 8.881784197001252e-16 grid units. The tested projections used grid steps of
-0.45, 0.406 and 0.73818 mm and Orca's 1e-6 mm integer-coordinate units.
+0.45, 0.406 and 0.73818 mm and Orca's default 1e-6 mm integer-coordinate units.
 These finite observations do not guarantee identical snapping at every input or
 half-unit rounding boundary, and do not replace native clipping or G-code
 comparisons.
 
 That earlier Windows artifact used CRLF checkout bytes, so its recorded Lua and
 manifest byte hashes differ from Linux. Its recorded Git commit and tree match.
-The cumulative integration forces LF for packaged resources so future comparison
-can also require exact package-byte identity. User-imported package hashes retain
-their exact-byte meaning.
+The cumulative integration now forces LF for packaged resources. The later
+[corpus run 48200367193](https://github.com/techrote/OrcaSlicer-PlanePath-fork/actions/runs/48200367193)
+verified identical Lua and manifest byte hashes for all 14 Windows/Linux packages;
+the raw sequence and selected integer-projection agreement above remained
+unchanged. Its recorded checkout is merge commit
+`29f52ea82fa57052fdaaed2a1d929c4a98151dcd`, whose source tree
+`b835b65ab2584fc18cdc028b217cd6b15fce066c` is identical to head
+`b42e007469699158bc96013486a2c4ea63c86bad`. The 14 Linux default coordinate
+sequences also match the earlier 3051 run exactly. User-imported package
+identities continue to use the canonical manifest and exact Lua source bytes.
 
 The offline comparer accepts the workflow ZIPs directly or extracted artifact
 roots, validates sample coordinate hashes and invocation equality, and records
