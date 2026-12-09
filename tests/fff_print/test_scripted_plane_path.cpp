@@ -542,3 +542,51 @@ TEST_CASE("Scripted coordinate overflow is rejected before any native point emis
         CHECK(invalid_output.result().empty());
     }
 }
+
+
+TEST_CASE("Normal slicing passes authored role parameters and layer context to Lua",
+          "[ScriptedPlanePath][PlanePathConformance]")
+{
+    auto &registry=PatternRegistry::instance();
+    const auto reference=registry.snapshot()->find("org.planepath.seeded-ribbon");
+    REQUIRE(reference);
+    Json manifest=Json::parse(reference->canonical_manifest);
+    manifest["id"]="org.planepath.test.context-binding";
+    const auto package=registry.install(manifest.dump(),reference->source+R"lua(
+
+local seeded_generate = generate
+function generate(ctx, out)
+    local expected = ({top=1729, bottom=27183, internal_solid=314159})[ctx.surface]
+    assert(expected ~= nil, "Unexpected surface context")
+    assert(ctx.params.seed == expected and ctx.seed == expected,
+           "Surface parameter or seed binding mismatch")
+    assert(math.abs(ctx.layer_z - (ctx.layer_index + 1) * ctx.layer_height) < 0.00001,
+           "Layer position, index or height binding mismatch")
+    seeded_generate(ctx, out)
+end
+)lua");
+    auto config=solid_config(package->selection());
+    const std::map<std::string,int> seeds{
+        {"top_surface",1729},{"bottom_surface",27183},{"internal_solid_infill",314159}};
+    for (const auto &[prefix,seed] : seeds)
+        config.set(prefix+"_script_params",Json{{"seed",seed},{"layer_shift",0.125}}.dump());
+
+    Print print;
+    Model model;
+    Test::init_print({make_cube(16,12,1.6)},print,model,config,nullptr,false);
+    const auto validation=print.validate();
+    INFO(validation.string);
+    REQUIRE(validation.string.empty());
+    REQUIRE_NOTHROW(print.process());
+    std::map<ExtrusionRole,std::size_t> roles;
+    for (const auto *object : print.objects())
+        for (const auto *layer : object->layers())
+            for (const auto *region : layer->regions()) {
+                std::vector<const ExtrusionPath *> paths;
+                collect_paths(region->fills,paths);
+                for (const auto *path : paths) ++roles[path->role()];
+            }
+    CHECK(roles[erTopSolidInfill]>0);
+    CHECK(roles[erBottomSurface]>0);
+    CHECK(roles[erSolidInfill]>0);
+}

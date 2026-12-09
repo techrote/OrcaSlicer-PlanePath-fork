@@ -17,7 +17,7 @@ is the authority; it is not an exact circular CAD surface.
 ## Native projects from the slicing qualification run
 
 The native **PlanePathEvidence** test run generates a `*-project.3mf` file
-for each pattern in the matrix when **PLANEPATH_EVIDENCE_DIR** is set.
+for each of the fourteen scripted packages when **PLANEPATH_EVIDENCE_DIR** is set.
 These use OrcaSlicer's own project exporter and contain the 16 × 12 × 1.6 mm
 multilayer slicing fixture, the test configuration, and exact package selections
 for top, bottom and internal solid fill. Their model metadata records the source
