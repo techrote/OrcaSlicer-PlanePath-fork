@@ -37,6 +37,30 @@ inline std::string export_and_reload_planepath_project(const std::filesystem::pa
     config.apply(source_config);
     // Test::init_print also enables this option on its effective config.
     config.set_key_value("gcode_comments", new ConfigOptionBool(true));
+    // FullPrintConfig's enum vectors can carry numeric defaults without a
+    // serialization name map. Recreate them through their registered definition
+    // before export so values such as Direct Drive and Standard are written,
+    // rather than empty tokens which deserialize into empty vectors.
+    const auto *definitions = config.def();
+    REQUIRE(definitions);
+    for (const std::string &key : config.keys()) {
+        const auto *original = config.option(key);
+        if (!original || original->type() != coEnums) continue;
+        CAPTURE(key);
+        const auto *definition = definitions->get(key);
+        REQUIRE(definition);
+        REQUIRE(definition->enum_keys_map);
+        std::unique_ptr<ConfigOption> named;
+        if (original->nullable())
+            named.reset(new ConfigOptionEnumsGenericNullable(definition->enum_keys_map));
+        else
+            named.reset(definition->create_empty_option());
+        REQUIRE(named);
+        REQUIRE(named->type() == original->type());
+        REQUIRE(named->nullable() == original->nullable());
+        named->set(original);
+        config.set_key_value(key, named.release());
+    }
     PlateData plate;
     plate.plate_index = 0;
     plate.plate_name = "PlanePath example";
@@ -89,6 +113,21 @@ inline std::string export_and_reload_planepath_project(const std::filesystem::pa
             REQUIRE(actual);
             CHECK(actual->serialize() == expected->serialize());
         }
+    }
+
+    // Check the serialized enum vectors themselves before adding any defaults.
+    // In particular, empty nozzle/extruder vectors must never reach Print::apply.
+    for (const std::string &key : config.keys()) {
+        const auto *expected_option = config.option(key);
+        if (!expected_option || expected_option->type() != coEnums) continue;
+        CAPTURE(key);
+        const auto *expected = dynamic_cast<const ConfigOptionInts *>(expected_option);
+        const auto *actual = dynamic_cast<const ConfigOptionInts *>(restored_config.option(key));
+        REQUIRE(expected);
+        REQUIRE(actual);
+        REQUIRE(actual->values.size() == expected->values.size());
+        if (!expected->values.empty()) REQUIRE_FALSE(actual->values.empty());
+        REQUIRE(actual->values == expected->values);
     }
 
     for (std::size_t object = 0; object < restored.objects.size(); ++object) {
