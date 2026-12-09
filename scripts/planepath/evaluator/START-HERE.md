@@ -25,8 +25,8 @@ Use **Export source** in the pattern laboratory to copy the selected manifest an
 `main.lua` into an empty directory. Give a derived built-in pattern a new package
 ID. When deriving from the native-reference Hilbert package, also change
 `traits.ordering` from `optimizable` to `preserve_source`: imported ABI 1 packages
-require preserved source ordering. Export keeps the original manifest and Lua
-bytes; it never changes these declarations silently. Edit the files with a text
+require preserved source ordering. Export writes the package's canonical
+manifest and exact Lua source without changing those declarations. Edit the files with a text
 editor, then choose **Import package** and select the manifest. The source must
 remain beside it as `main.lua`. Import validates
 the manifest, parameter schema and bounded source before saving a package;
