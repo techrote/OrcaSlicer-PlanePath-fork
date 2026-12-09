@@ -117,8 +117,8 @@ class LauncherFixture {
         args = (isolated / "launcher-arguments.txt").read_text(encoding="utf-8").splitlines()
         self.assertEqual(args, ["--datadir", str(isolated), "--logfile", str(isolated / "cli.log"),
                                 "sentinel path", "--exit=37"])
-        self.assertEqual(Path((isolated / "launcher-cwd.txt").read_text(encoding="utf-8")),
-                         self.output)
+        observed_cwd = Path((isolated / "launcher-cwd.txt").read_text(encoding="utf-8"))
+        self.assertTrue(observed_cwd.samefile(self.output), (observed_cwd, self.output))
         self.assertEqual((isolated / "cli.log").read_text(encoding="utf-8"),
                          "synthetic CLI log fixture")
         self.assertFalse((self.output / "00000.log").exists())
