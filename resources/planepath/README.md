@@ -95,7 +95,7 @@ ctest --test-dir build-patterns -C Release --verbose
 
 The library matrix exercises default geometry, long/thin/degenerate bounds,
 parameter extremes, deterministic repetition, translation, recursive coverage,
-nonadjacent intersection checks, explicit seeds/layers and atomic budget
+nonadjacent intersection and adjacent-backtracking checks, explicit seeds/layers and atomic budget
 rejection. Its `evidence/` output includes the executed result matrix, exact
 source hashes, raw coordinate JSON files, SVG previews and a standalone
 `index.html`. These artifacts are explicitly labelled as raw pre-clipping
@@ -143,7 +143,13 @@ unchanged. Its recorded checkout is merge commit
 `29f52ea82fa57052fdaaed2a1d929c4a98151dcd`, whose source tree
 `b835b65ab2584fc18cdc028b217cd6b15fce066c` is identical to head
 `b42e007469699158bc96013486a2c4ea63c86bad`. The 14 Linux default coordinate
-sequences also match the earlier 3051 run exactly. User-imported package
+sequences also match the earlier 3051 run exactly. Those historical runs contain
+rectangular spiral 1.0.0, whose 432-unit raw length included an unintended
+eight-unit terminal retrace. Version 1.0.1 ends that final strip after one
+traversal: the corrected default length is 424 units with the same centerline
+set. Historical 1.0.0 observations do not qualify the changed package; its
+updated source hash, version and targeted terminal-strip tests require a new
+source-matched run. User-imported package
 identities continue to use the canonical manifest and exact Lua source bytes.
 
 The offline comparer accepts the workflow ZIPs directly or extracted artifact

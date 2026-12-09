@@ -20,7 +20,10 @@ function generate(ctx, out)
     point(left, bottom)
     while left <= right and bottom <= top do
         point(right, bottom)
+        -- A collapsed final strip needs one traversal, not a return over it.
+        if bottom == top then break end
         point(right, top)
+        if left == right then break end
         point(left, top)
         bottom = bottom + pitch
         if bottom > top then break end

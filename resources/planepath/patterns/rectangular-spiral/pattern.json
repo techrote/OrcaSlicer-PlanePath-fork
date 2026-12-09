@@ -1,7 +1,7 @@
 {
   "id": "org.planepath.rectangular-spiral",
   "name": "Rectangular inward spiral",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "api": 1,
   "entry": "main.lua",
   "description": "An inward rectangular spiral follows nested boundary-parallel lanes without independent loop starts.",

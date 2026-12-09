@@ -53,7 +53,22 @@ def nonadjacent_intersection(a, b, c, d) -> bool:
     return False
 
 
+def assert_no_adjacent_backtracking(points: list[list[float]]) -> None:
+    triples = list(zip(points, points[1:], points[2:]))
+    if points[0] == points[-1]:
+        triples.append((points[-2], points[0], points[1]))
+    for i, (a, b, c) in enumerate(triples):
+        forward = (b[0] - a[0], b[1] - a[1])
+        onward = (c[0] - b[0], c[1] - b[1])
+        dot = forward[0] * onward[0] + forward[1] * onward[1]
+        # Exact collinearity catches an actual shared segment; a merely sharp
+        # turn is not treated as overlap. These fixtures use moderate domains.
+        check(cross(a, b, c) != 0 or dot >= 0,
+              f"adjacent raw segments at vertex {i + 1} backtrack")
+
+
 def assert_simple(points: list[list[float]]) -> None:
+    assert_no_adjacent_backtracking(points)
     buckets: dict[tuple[int, int], list[int]] = defaultdict(list)
     compared: set[tuple[int, int]] = set()
     closed = points[0] == points[-1]
@@ -230,6 +245,45 @@ def main() -> int:
             check(result["vm_live_blocks"] == 0, "rejected invocation leaked Lua blocks")
 
         test(f"{slug}/excessive-domain-rollback", excessive)
+
+    def adjacent_overlap_regression():
+        for points in ([[7, 8], [16, 8], [8, 8]],
+                       [[8, 8], [8, 16], [8, 9]],
+                       [[17, 8], [8, 8], [16, 8]],
+                       [[8, 16], [8, 8], [8, 15]]):
+            try:
+                assert_simple(points)
+            except ValueError as error:
+                check("backtrack" in str(error), "wrong adjacent-overlap diagnostic")
+            else:
+                raise ValueError("adjacent retrace escaped the simplicity check")
+
+    test("geometry/adjacent-backtracking-regression", adjacent_overlap_regression)
+    spiral = by_id["org.planepath.rectangular-spiral"]
+    for pitch in (0.75, 1.0, 2.0):
+        for remnant in (0.0, 0.125, 0.875):
+            for vertical in (False, True):
+                size = (((16 + remnant) * pitch, 24 * pitch) if vertical else
+                        (24 * pitch, (16 + remnant) * pitch))
+                if remnant == 0:
+                    endpoint = (8 * pitch, 16 * pitch) if vertical else (16 * pitch, 8 * pitch)
+                else:
+                    endpoint = (8 * pitch, 9 * pitch) if vertical else (8 * pitch, (8 + remnant) * pitch)
+                for clockwise in (False, True):
+                    expected = (size[0] - endpoint[0], endpoint[1]) if clockwise else endpoint
+
+                    def terminal_strip(size=size, pitch=pitch, remnant=remnant,
+                                       clockwise=clockwise, expected=expected):
+                        result = execute(spiral, {"pitch": pitch, "clockwise": clockwise}, size=size)
+                        validate(result)
+                        check(math.dist(result["points"][-1], expected) < 1e-10,
+                              "terminal strip was dropped, reversed or extended")
+                        if remnant == 0:
+                            check(abs(metrics(result)["path_length_grid"] - 424 * pitch) < 1e-9,
+                                  "collapsed terminal strip was not traversed exactly once")
+
+                    test(f"rectangular-spiral/terminal-strip/{size}/pitch={pitch}/clockwise={clockwise}",
+                         terminal_strip)
 
     for slug, side, closed in (("hilbert", 32, False), ("peano", 27, False), ("moore", 32, True)):
         package = by_id["org.planepath." + slug]
