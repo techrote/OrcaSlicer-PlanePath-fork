@@ -64,8 +64,10 @@ geometry cannot be printed.
 
 Whole-open-path clipping can also collapse retraced occurrences. For a
 source-ordered programmable path, the per-segment implementation deliberately
-retains all requested visits. Native pattern clipping and the trusted
-optimizable built-in reference continue to use their existing bulk path.
+retains all requested visits. Every imported package uses the bounded helper, including a package declaring
+optimizable ordering; native chaining may then reorder those already clipped
+paths. Native pattern clipping and the trusted optimizable built-in reference
+continue to use their existing bulk path.
 
 ## Qualification
 
@@ -81,3 +83,30 @@ This finite comparison supports the ordinary case; it does not prove equivalence
 for every polygon or replace full slicer qualification.
 
 Geometric checks do not establish printed strength or manufacturing acceptance.
+
+## Focused helper measurements
+
+The committed helper source at `2e0a12e39463d2e860a3eb6d6eeff154b7f129f6`
+passed 52 focused checks in a standalone probe linked to the actual vendored
+Clipper2 engine and TBB allocator. The probe uses storage-only Point/Polyline
+adapters and a wrapper matching production `intersection_pl`; full Catch2 tests
+use the real slicer types. The probe is not full FFF qualification.
+
+Observed Linux GCC 14.2 `-O1` timings varied with the shared execution host:
+
+| Source points | Boundary | Pair work | Observed elapsed time |
+|---|---|---:|---:|
+| 4,096 | Rectangle, 4 edges | 16,380 | 5–6 ms |
+| 4,096 | Ring, 256 edges | 1,048,320 | 64–78 ms |
+| 65,536 | Rectangle, 4 edges | 262,140 | 90–107 ms |
+| 65,536 | Ring, 256 edges | 16,776,960 | 0.74–1.50 s |
+
+The largest case returned 58,306 points in 103 fragments. Timings are observations,
+not service-level or worst-case guarantees. Source and input work are capped
+independently of these measured times.
+
+An instrumented helper and vendored engine run also passed the focused checks
+and all four sizes under AddressSanitizer and UndefinedBehaviorSanitizer.
+LeakSanitizer could not run in the traced local environment; it is not reported
+as passing. The retained [probe report](qualification/ordered-clip-probe-2e0a12e3.json)
+records source hashes, compiler, exact counts and one measured run.
