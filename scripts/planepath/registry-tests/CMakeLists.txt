@@ -39,13 +39,21 @@ if(DEFINED PLANEPATH_LUA_PREFIX)
     add_executable(planepath_runtime_catch "${_root}/tests/libslic3r/test_script_runtime.cpp")
     target_include_directories(planepath_runtime_catch PRIVATE "${_root}/src")
     target_link_libraries(planepath_runtime_catch PRIVATE planepath_script_runtime Catch2::Catch2WithMain)
+    add_executable(planepath_registry_policy_catch
+        "${_root}/tests/libslic3r/test_pattern_registry_policy.cpp")
+    target_link_libraries(planepath_registry_policy_catch PRIVATE planepath_registry Catch2::Catch2WithMain)
     if(PLANEPATH_SANITIZE)
-        target_compile_options(planepath_runtime_catch PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-        target_link_options(planepath_runtime_catch PRIVATE -fsanitize=address,undefined)
+        foreach(target planepath_runtime_catch planepath_registry_policy_catch)
+            target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+        endforeach()
     endif()
     add_test(NAME planepath_runtime_catch COMMAND planepath_runtime_catch
         "[ScriptRuntime]" --order rand --rng-seed 20261208)
     set_tests_properties(planepath_runtime_catch PROPERTIES TIMEOUT 90 LABELS "ScriptRuntime;Security")
+    add_test(NAME planepath_registry_policy_catch COMMAND planepath_registry_policy_catch
+        "[PatternRegistry]" --order rand --rng-seed 20261208)
+    set_tests_properties(planepath_registry_policy_catch PROPERTIES TIMEOUT 90 LABELS "PatternRegistry;Security")
 endif()
 
 add_test(NAME planepath_registry COMMAND planepath_registry_tests
