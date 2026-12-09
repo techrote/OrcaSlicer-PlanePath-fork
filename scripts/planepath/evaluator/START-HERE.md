@@ -4,6 +4,11 @@ Run **000-PlanePath.bat** to open OrcaSlicer with a separate **userdata** profil
 directory beside the application. Complete the normal printer/profile setup for
 your own equipment. The launcher does not connect to a printer or start a print.
 
+A fresh evaluator profile has single-instance mode off. Keep it off when using
+multiple profiles from this same executable. Enabling it can route a later launch
+to the profile already running from that executable, even when the data
+directories differ.
+
 ## Explore the patterns
 
 1. Open a model from **PlanePath-examples** or load your own STL/3MF.

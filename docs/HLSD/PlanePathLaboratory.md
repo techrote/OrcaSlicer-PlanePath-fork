@@ -25,7 +25,7 @@ Scripted sparse infill is not part of this interface. The existing sparse anchor
 
 A source package consists of `pattern.json` and a sibling `main.lua`. The manifest declares API version 1, a stable ID, version, display metadata, output-domain policy, capabilities and a typed parameter schema. Supported parameter types are number, integer, boolean and enum. The registry accepts at most 32 declared parameters; numeric values must be finite, within their declared range and within the host's absolute numeric ceiling.
 
-When deriving the built-in native Hilbert reference, assign a new ID and change its ordering declaration to `preserve_source` before import. Export retains the exact package bytes; it does not rewrite that policy silently.
+When deriving the built-in native Hilbert reference, assign a new ID and change its ordering declaration to `preserve_source` before import. Export writes the canonical manifest and exact Lua source bytes; it does not rewrite that policy silently.
 
 The content pin is SHA-256 over the canonical manifest, a NUL separator and the exact source bytes. Execution requires the complete pin. A bare ID is only a metadata lookup. Modifying a package therefore does not silently change an existing project's invocation. Built-in resources use LF line endings on every checkout so package identity is not dependent on Windows Git line-ending conversion.
 
