@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "repository": "techrote/OrcaSlicer-PlanePath-fork",
+  "source_run_id": 48218405964,
+  "source_run_attempt": 1,
+  "source_head_sha": "21425c6df363395ce8ad5b9b0d958603f179d4ea",
+  "source_merge_sha": "44571b2dc8dfccf5a44da48d6e71949e79613ca5",
+  "source_tree_sha": "a7ed95d12589ae8115dc1909c31525f0339ff8b4",
+  "lua_revision": "5.5.1-pp2",
+  "lua_static_archive_sha256": "6b9b83fd51cccd0d52b55a3ea5cc346d79b7c57ebee9be0be957c29c2e74dc4f",
+  "portable_artifact_id": 16245196586,
+  "portable_artifact_name": "OrcaSlicer_Windows_PR29_x64_portable",
+  "portable_artifact_digest": "sha256:06c0e9ee6e88d2861fb84918e81d8ff63d3ea80b0c4340e939da388f216f68cc",
+  "evidence_artifact_id": 16245299014,
+  "evidence_artifact_name": "planepath-native-evidence-44571b2dc8dfccf5a44da48d6e71949e79613ca5-tests-windows-x64",
+  "evidence_artifact_digest": "sha256:93aa991ebd6ecb117c26e8c6fcb47d61addfea7f5904fed906d289168c0da4f1"
+}
