@@ -1,7 +1,8 @@
 # PlanePath experimental evaluator
 
 Run **000-PlanePath.bat** to open OrcaSlicer with a separate **userdata** profile
-directory beside the application. Complete the normal printer/profile setup for
+directory beside the application. Command-line runs also write their debug log to
+**userdata/cli.log**. Complete the normal printer/profile setup for
 your own equipment. The launcher does not connect to a printer or start a print.
 
 A fresh evaluator profile has single-instance mode off. Keep it off when using
