@@ -4,7 +4,9 @@ The internal production target is `planepath_script_runtime`, linked privately i
 `libslic3r`. The public C++ interface is
 `src/libslic3r/Script/ScriptRuntime.hpp`; it does not expose Lua pointers or
 allocator internals. PP-005 creates and destroys a **new isolated Lua state for
-every call**, including failure paths. This is not a scripted-fill adapter.
+every call**, including failure paths. `PatternRegistry` resolves immutable package
+bytes and typed parameters; the Scripted PlanePath fill adapter invokes this
+runtime and then uses Orca's geometry, clipping and extrusion pipeline.
 
 ## Dependency and identity
 
@@ -31,7 +33,8 @@ text-only, with no embedded NUL and no binary signature. The script may define
   `min`, `max`, numeric `pi`;
 - read-only fields `ctx.min_x/min_y/max_x/max_y/resolution/layer_index`;
 - read-only physical metadata `ctx.layer_z`, `ctx.layer_height`,
-  `ctx.line_width`, `ctx.spacing` in millimetres, `ctx.density` as a fraction
+  `ctx.line_width`, `ctx.spacing` in millimetres (`spacing` is the physical
+  distance between adjacent local grid coordinates), `ctx.density` as a fraction
   in `[0,1]`, and `ctx.angle` in radians;
 - explicit unsigned 32-bit `ctx.seed` and `ctx.surface` equal to `top`,
   `bottom` or `internal_solid`;
@@ -72,7 +75,8 @@ domain; no ambient clock, locale, process, filesystem, networking or environment
 information enters a VM. Each VM uses explicit hash seed `0x50500551`.
 Math transcendental results are reproducible on a fixed implementation/build;
 **bit-for-bit cross-platform floating point equivalence is not promised**.
-Future adapters must normalize to the accepted fill grid/coordinate type.
+The fill adapter validates representability before conversion to the accepted
+scaled coordinate type and removes consecutive points collapsed by snapping.
 
 ## Independent resource limits
 
@@ -125,9 +129,13 @@ converted using script-defined metamethods. ASCII control bytes, including
 embedded NUL, escape and newlines, are replaced with spaces before a diagnostic
 is returned, so an error cannot truncate or repaint a command-line diagnostic.
 
-PP-005 does not handle G-code, extrusion, printer state, clipping, infill
-selection, project-carried trust, script packages, registration or script
-selection UI. Those belong to PP-006 and later issues.
+Package identity, schema validation, explicit installation, immutable slice
+snapshots and selection belong to `PatternRegistry`. Clipping, perimeter
+constraints, scaled coordinates and extrusion remain slicer responsibilities.
+A successful runtime result establishes bounded execution and valid raw
+coordinates; it does not establish complete surface coverage, printable bead
+width, mechanical strength or manufacturing acceptance. Those require downstream
+analysis and, where relevant, physical qualification.
 
 ## Verification
 
@@ -141,6 +149,9 @@ tests cover all supported roles, invalid/nonfinite physical metadata before
 VM creation, immutable metadata, explicit-seed reproducibility and strict
 host-only covering envelopes. Unaligned instruction-hook intervals are
 checked to stop at the terminal budget and discard previously emitted points.
-Platform
-qualification, sanitizers and packaged-artifact checks must still be
-recorded in the PP-005 PR with exact run evidence before acceptance.
+The standalone `scripts/planepath/registry-tests` harness additionally compiles
+the production registry, resolves every embedded default, invokes the same
+runtime, checks repeated raw path bytes on that build, and exercises package
+identity, persistence rollback and concurrent immutable snapshots. Exact commit
+and run evidence are required for platform, sanitizer and packaged-artifact
+qualification; passing a geometry test alone does not qualify a printed part.

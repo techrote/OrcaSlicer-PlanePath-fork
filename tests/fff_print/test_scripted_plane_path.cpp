@@ -8,6 +8,7 @@
 #include "libslic3r/Script/PatternRegistry.hpp"
 #include "libslic3r/SVG.hpp"
 #include "test_helpers.hpp"
+#include "planepath_project_examples.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +16,9 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <limits>
 #include <sstream>
+#include <tuple>
 
 using namespace Slic3r;
 using namespace Slic3r::PlanePath;
@@ -40,7 +43,10 @@ std::vector<Fixture> fixtures()
         {"hole", {ExPolygon(rectangle,hole)}},
         {"concave", {ExPolygon(polygon({{0,0},{24,0},{24,6},{8,6},{8,18},{0,18}}))}},
         {"islands", {ExPolygon(polygon({{0,0},{10,0},{10,18},{0,18}})),
-                     ExPolygon(polygon({{14,0},{24,0},{24,18},{14,18}}))}}
+                     ExPolygon(polygon({{14,0},{24,0},{24,18},{14,18}}))}},
+        {"narrow-strip", {ExPolygon(polygon({{0,0},{24,0},{24,1.2},{0,1.2}}))}},
+        {"thin-frame", {ExPolygon(rectangle,
+            polygon({{1.2,1.2},{1.2,16.8},{22.8,16.8},{22.8,1.2}}))}}
     };
 }
 
@@ -69,6 +75,7 @@ double region_area(const ExPolygons &regions)
 Json measure(const ExtrusionEntityCollection &extrusions, const Fixture &fixture)
 {
     const Polylines paths = extrusions.as_polylines();
+    REQUIRE_FALSE(paths.empty());
     double length = 0., longest = 0., travel = 0.;
     std::size_t points = 0;
     for (std::size_t i=0; i<paths.size(); ++i) {
@@ -131,8 +138,9 @@ DynamicPrintConfig solid_config(const std::string &selection)
 Json gcode_metrics(const std::string &gcode)
 {
     bool absolute_xyz = true, absolute_e = true;
+    bool known_x = false, known_y = false;
     double x=0.,y=0.,z=0.,e=0.,extruding_xy=0.,travel_xy=0.,forward_e=0.;
-    std::size_t arcs=0,moves=0;
+    std::size_t arcs=0,moves=0,unknown_origin_segments=0,homing_or_probe_commands=0;
     std::istringstream input(gcode);
     std::string line;
     while (std::getline(input,line)) {
@@ -145,6 +153,11 @@ Json gcode_metrics(const std::string &gcode)
         if (command=="M82") { absolute_e=true; continue; }
         if (command=="M83") { absolute_e=false; continue; }
         if (command=="G2" || command=="G3") { ++arcs; continue; }
+        if (command=="G28" || command=="G29" || command=="G30") {
+            // Homing/probing has firmware-dependent motion. The next absolute
+            // XY position must re-establish location before distance is counted.
+            known_x=false; known_y=false; ++homing_or_probe_commands; continue;
+        }
         if (command!="G0" && command!="G1" && command!="G92") continue;
         std::map<char,double> fields;
         while (tokens>>token) {
@@ -152,8 +165,8 @@ Json gcode_metrics(const std::string &gcode)
                 fields[token[0]]=std::stod(token.substr(1));
         }
         if (command=="G92") {
-            if (fields.count('X')) x=fields['X'];
-            if (fields.count('Y')) y=fields['Y'];
+            if (fields.count('X')) { x=fields['X']; known_x=true; }
+            if (fields.count('Y')) { y=fields['Y']; known_y=true; }
             if (fields.count('Z')) z=fields['Z'];
             if (fields.count('E')) e=fields['E'];
             continue;
@@ -162,13 +175,23 @@ Json gcode_metrics(const std::string &gcode)
         const double ny=fields.count('Y') ? fields['Y']+(absolute_xyz?0:y) : y;
         const double nz=fields.count('Z') ? fields['Z']+(absolute_xyz?0:z) : z;
         const double ne=fields.count('E') ? fields['E']+(absolute_e?0:e) : e;
+        const bool next_known_x=known_x || (absolute_xyz && fields.count('X'));
+        const bool next_known_y=known_y || (absolute_xyz && fields.count('Y'));
         const double distance=std::hypot(nx-x,ny-y), de=ne-e;
-        if (de>1e-8) { extruding_xy+=distance; forward_e+=de; }
-        else travel_xy+=distance;
+        if (de>1e-8) forward_e+=de;
+        if (known_x && known_y && next_known_x && next_known_y) {
+            if (de>1e-8) extruding_xy+=distance;
+            else travel_xy+=distance;
+        } else if (fields.count('X') || fields.count('Y')) ++unknown_origin_segments;
         x=nx; y=ny; z=nz; e=ne; ++moves;
+        known_x=next_known_x; known_y=next_known_y;
     }
     return {{"linear_moves",moves},{"unhandled_arc_moves",arcs},{"extruding_xy_mm",extruding_xy},
-            {"travel_xy_mm",travel_xy},{"forward_filament_mm",forward_e}};
+            {"travel_xy_mm",travel_xy},{"forward_filament_mm",forward_e},
+            {"unmeasured_unknown_origin_segments",unknown_origin_segments},
+            {"homing_or_probe_commands_not_measured",homing_or_probe_commands},
+            {"distance_scope","Parsed G0/G1 XY segments with established endpoints; firmware homing/probing and unknown-origin moves excluded"},
+            {"forward_filament_scope","All positive commanded E, including priming and unretraction; not deposited volume"}};
 }
 
 std::string slice_diagnostic(Print &print)
@@ -240,7 +263,7 @@ TEST_CASE("Programmable surfaces retain boundaries and measured extrusion geomet
                     row["density"]=density; row["line_width_mm"]=0.45; row["layer_height_mm"]=0.2;
                     rows.push_back(row);
                     if (!output_dir.empty() && angle==0. && density==1.) {
-                        const std::string name=id.substr(id.find_last_of('.')+1)+"-"+fixture.name+".svg";
+                        const std::string name=id+"-"+fixture.name+".svg";
                         SVG svg((output_dir/name).string(),get_extents(fixture.regions));
                         REQUIRE(svg.is_opened());
                         svg.draw(fixture.regions,"#e6ecec");
@@ -249,6 +272,30 @@ TEST_CASE("Programmable surfaces retain boundaries and measured extrusion geomet
                     }
                 }
             }
+        }
+    }
+    // Source-order preservation may change travel and fragment ordering. It must
+    // not change the native Hilbert centerline geometry or its assigned volume.
+    using CaseKey = std::tuple<std::string,double,double>;
+    std::map<CaseKey,const Json *> native_hilbert;
+    auto key = [](const Json &row) {
+        return CaseKey{row["fixture"].get<std::string>(),
+                       row["requested_angle_radians"].get<double>(),
+                       row["density"].get<double>()};
+    };
+    for (const auto &row : rows)
+        if (row["pattern"] == "native.hilbert") native_hilbert.emplace(key(row),&row);
+    for (const auto &row : rows) {
+        if (row["pattern"] != "org.planepath.hilbert") continue;
+        const auto reference = native_hilbert.find(key(row));
+        REQUIRE(reference != native_hilbert.end());
+        CAPTURE(row["fixture"],row["requested_angle_radians"],row["density"]);
+        for (const auto &[metric,tolerance] :
+             std::vector<std::pair<const char *,double>>{{"path_length_mm",1e-5},
+                  {"extrusion_volume_mm3",1e-6},{"coverage_fraction",1e-8}}) {
+            CAPTURE(metric);
+            CHECK_THAT(row[metric].get<double>(),
+                       Catch::Matchers::WithinAbs((*reference->second)[metric].get<double>(),tolerance));
         }
     }
     if (!output_dir.empty()) {
@@ -303,11 +350,29 @@ TEST_CASE("Pinned scripts complete ordinary multilayer slicing and G-code export
         metrics["pattern"]=id; metrics["selection"]=package->selection();
         metrics["fill_extrusion_volume_mm3"]=native_volume;
         metrics["layer_count"]=print.objects().front()->layers().size();
+        ScopedTemporaryFile temporary_project(".3mf");
+        const auto project_path=output_dir.empty() ?
+            std::filesystem::u8path(temporary_project.string()) :
+            output_dir/(package->id.substr(package->id.find_last_of('.')+1)+"-project.3mf");
+        const auto reloaded_gcode=Test::export_and_reload_planepath_project(
+            project_path,model,config,source_commit());
+        const auto reloaded_metrics=gcode_metrics(reloaded_gcode);
+        CHECK(reloaded_metrics["unhandled_arc_moves"].get<std::size_t>()==0);
+        for (const auto *metric : {"extruding_xy_mm","travel_xy_mm","forward_filament_mm"}) {
+            CAPTURE(metric);
+            CHECK_THAT(reloaded_metrics[metric].get<double>(),
+                       Catch::Matchers::WithinAbs(metrics[metric].get<double>(),1e-6));
+        }
+        metrics["native_project_roundtrip"]=true;
+        metrics["reloaded_project_metrics"]=reloaded_metrics;
         report.push_back(metrics);
         if (!output_dir.empty()) {
             std::ofstream file(output_dir/(package->id.substr(package->id.find_last_of('.')+1)+"-slice.gcode"));
             file<<"; PlanePath qualification fixture, source "<<source_commit()<<"\n"<<gcode;
             REQUIRE(bool(file));
+            std::ofstream reloaded_file(output_dir/(package->id.substr(package->id.find_last_of('.')+1)+"-reloaded.gcode"));
+            reloaded_file<<"; PlanePath native 3MF roundtrip, source "<<source_commit()<<"\n"<<reloaded_gcode;
+            REQUIRE(bool(reloaded_file));
         }
     }
     if (!output_dir.empty()) {
@@ -337,4 +402,90 @@ TEST_CASE("Invalid scripted geometry aborts the normal slicing pipeline",
     REQUIRE_FALSE(diagnostic.empty());
     CHECK(diagnostic.find("org.planepath.test.invalid-output")!=std::string::npos);
     CHECK_FALSE(print.finished());
+}
+
+TEST_CASE("Aligned scripted Hilbert uses concrete output clipping before polygon clipping",
+          "[ScriptedPlanePath][PlanePathConformance]")
+{
+    const Fixture fixture=fixtures()[1];
+    const auto snapshot=PatternRegistry::instance().snapshot();
+    const auto package=snapshot->find("org.planepath.hilbert");
+    REQUIRE(package);
+    std::vector<Json> metrics;
+    // This lower-level adapter gate deliberately exercises the aligned output
+    // branch. The public configuration continues to reject scripted sparse fill.
+    for (const auto pattern : {ipHilbertCurve,ipScriptedPlanePath}) {
+        PrintObjectConfig object_config;
+        object_config.gap_fill_target.value=gftNowhere;
+        PrintRegionConfig region_config;
+        PrintConfig print_config;
+        const Flow flow(0.45f,0.2f,0.4f);
+        std::unique_ptr<Fill> filler(Fill::new_from_type(pattern));
+        if (pattern==ipScriptedPlanePath)
+            static_cast<FillScriptedPlanePath *>(filler.get())->configure(
+                snapshot->resolve(package->selection(),"{}"));
+        filler->layer_id=3; filler->z=0.8; filler->angle=float(PI/6.);
+        filler->spacing=flow.spacing();
+        filler->print_config=&print_config;
+        filler->print_object_config=&object_config;
+        // The world bounding box exceeds the current surface: the concrete
+        // InfillPolylineClipper must cull source points outside its snug bounds.
+        filler->set_bounding_box(BoundingBox(Point::new_scale(-10,-8),
+                                              Point::new_scale(40,30)));
+        FillParams params;
+        params.density=0.55f; params.flow=flow; params.layer_height=0.2;
+        params.resolution=0.0125; params.extrusion_role=erInternalInfill;
+        params.config=&region_config; params.pattern=pattern;
+        params.can_reverse=pattern!=ipScriptedPlanePath;
+        ExtrusionEntityCollection extrusion;
+        Surface surface(stInternal,fixture.regions.front());
+        filler->fill_surface_extrusion(&surface,params,extrusion.entities);
+        REQUIRE_FALSE(extrusion.entities.empty());
+        metrics.push_back(measure(extrusion,fixture));
+    }
+    CHECK_THAT(metrics[1]["path_length_mm"].get<double>(),
+               Catch::Matchers::WithinAbs(metrics[0]["path_length_mm"].get<double>(),1e-5));
+    CHECK_THAT(metrics[1]["extrusion_volume_mm3"].get<double>(),
+               Catch::Matchers::WithinAbs(metrics[0]["extrusion_volume_mm3"].get<double>(),1e-6));
+    CHECK_THAT(metrics[1]["coverage_fraction"].get<double>(),
+               Catch::Matchers::WithinAbs(metrics[0]["coverage_fraction"].get<double>(),1e-8));
+}
+
+TEST_CASE("Scripted coordinate overflow is rejected before any native point emission",
+          "[ScriptedPlanePath][Security]")
+{
+    PatternRegistry registry;
+    const auto reference=registry.snapshot()->find("org.planepath.hilbert");
+    REQUIRE(reference);
+    Json manifest=Json::parse(reference->canonical_manifest);
+    manifest["id"]="org.planepath.test.scaled-overflow";
+    manifest["domain"]="rectangle";
+    const auto package=registry.install(manifest.dump(),
+        "function generate(ctx,out) out:point(0,0) out:point(9223372.036854776,1) end");
+    class Probe final : public FillScriptedPlanePath {
+    public:
+        void generate_for_test(InfillPolylineOutput &output) {
+            layer_id=0;
+            z=0.2;
+            FillParams params;
+            params.density=1.f;
+            params.layer_height=0.2;
+            params.flow=Flow(0.45f,0.2f,0.4f);
+            FillScriptedPlanePath::generate(0,0,10000000,2,0.05,params,output);
+        }
+    } probe;
+    probe.configure(registry.snapshot()->resolve(package->selection(),"{}"));
+    // This exact double multiplication rounds to 2^63. It must not reach
+    // InfillPolylineOutput::scaled(), whose subsequent integer cast would overflow.
+    InfillPolylineOutput output(1e12);
+    std::string diagnostic;
+    try { probe.generate_for_test(output); }
+    catch (const SlicingError &error) { diagnostic=error.what(); }
+    REQUIRE(diagnostic.find("scaled range")!=std::string::npos);
+    CHECK(output.result().empty());
+    for (const double scale : {0.,-1.,std::numeric_limits<double>::infinity()}) {
+        InfillPolylineOutput invalid_output(scale);
+        REQUIRE_THROWS_AS(probe.generate_for_test(invalid_output),SlicingError);
+        CHECK(invalid_output.result().empty());
+    }
 }

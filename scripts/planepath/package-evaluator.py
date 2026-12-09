@@ -102,7 +102,12 @@ def package(source: Path, output: Path, expected_sha: str) -> dict:
     launcher = (
         "@echo off\r\nsetlocal\r\n"
         "cd /d \"%~dp0\"\r\n"
-        f'"%~dp0{executables[0].name}" --datadir "%~dp0userdata" --no-single-instance %*\r\n'
+        'if not exist "%~dp0userdata" mkdir "%~dp0userdata"\r\n'
+        'if not exist "%~dp0userdata\\" (\r\n'
+        '  echo Could not create the isolated PlanePath profile directory. 1>&2\r\n'
+        '  exit /b 1\r\n'
+        ')\r\n'
+        f'"%~dp0{executables[0].name}" --datadir "%~dp0userdata" %*\r\n'
         "exit /b %errorlevel%\r\n"
     )
     (output / "000-PlanePath.bat").write_bytes(launcher.encode("utf-8"))

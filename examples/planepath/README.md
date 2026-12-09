@@ -14,6 +14,26 @@ experimental OrcaSlicer build and use your own printer and material settings.
 The washer uses a regular 64-sided polygonal approximation. Its source definition
 is the authority; it is not an exact circular CAD surface.
 
+## Native projects from the slicing qualification run
+
+The native **PlanePathEvidence** test run generates additional
+`hilbert-project.3mf`, `peano-project.3mf` and
+`long-axis-raster-project.3mf` files when **PLANEPATH_EVIDENCE_DIR** is set.
+These use OrcaSlicer's own project exporter and contain the 16 × 12 × 1.6 mm
+multilayer slicing fixture, the test configuration, and exact package selections
+for top, bottom and internal solid fill. Their model metadata records the source
+commit. They contain package identities and parameters, without embedded Lua.
+
+The same run loads each project with Orca's importer, checks that all three
+selections and parameter sets survive, and slices the reloaded project again.
+A successful native evidence artifact therefore contains project files produced
+and checked by the executable built from that commit. The four models in this
+directory remain independent geometry inputs.
+
+Open a generated native project with the matching evaluator to reproduce the
+geometric experiment. Its generic test configuration is for comparison; choose
+and review your own printer and material profile before physical use.
+
 ## Suggested comparisons
 
 Begin with the native Hilbert pattern and scripted Hilbert using identical

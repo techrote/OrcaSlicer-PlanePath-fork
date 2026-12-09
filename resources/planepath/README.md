@@ -15,7 +15,7 @@ parameters.
 | [Moore - closed Hilbert loop](patterns/moore/README.md) | Four oriented Hilbert sub-squares form a closed, unit-step loop with no repeated site except closure. | Quarter turns |
 | [Long-axis raster](patterns/long-axis-raster/README.md) | A continuous serpentine chooses the longer local region dimension to reduce turn count. | Long-stroke axis |
 | [Rectangular inward spiral](patterns/rectangular-spiral/README.md) | An inward rectangular spiral follows nested boundary-parallel lanes without independent loop starts. | Clockwise, Lane pitch |
-| [Diagonal boundary zigzag](patterns/diagonal-zigzag/README.md) | Parallel diagonal chords are joined along the rectangle boundary in a continuous alternating traversal. | Alternate layers, Mirror diagonal |
+| [Diagonal boundary zigzag](patterns/diagonal-zigzag/README.md) | Parallel diagonal chords join at alternating rectangle-boundary endpoints in one continuous traversal. | Alternate layers, Mirror diagonal |
 | [Sine ribbon](patterns/sine-ribbon/README.md) | Smooth parallel wave ribbons with zero displacement at the region's upper and lower rows. | Wave amplitude, Phase, Wavelength |
 | [Chevron meander](patterns/chevron-meander/README.md) | Exact piecewise-linear chevrons form continuous rows with controllable amplitude, period and phase. | Wave amplitude, Phase, Wavelength |
 | [Chirped ribbon](patterns/chirp-ribbon/README.md) | A smoothly changing spatial frequency moves from broad waves to fine waves across each row. | Wave amplitude, Phase, Ending wavelength, Starting wavelength |
@@ -97,3 +97,60 @@ source hashes, raw coordinate JSON files, SVG previews and a standalone
 `index.html`. These artifacts are explicitly labelled as raw pre-clipping
 evidence. The slicer evaluator supplies the separate native clipping and
 extrusion measurements.
+
+## Cross-platform reproducibility
+
+Reproducibility is an exact same-input, same-build contract. The complete
+invocation includes the pinned package, parameters, requested bounds, resolution,
+layer context and seed. Repeating that invocation must emit the same coordinate
+sequence; the property matrix checks this on every platform.
+
+This contract does not promise that every operating system's transcendental math
+library returns the same last floating-point bit. Sine-based motifs use the
+platform `libm` reached through the pinned Lua runtime. Cross-platform raw float64
+identity, Orca integer-coordinate identity and final clipped/extruded geometry are
+separate measurements. No pattern is quantized to conceal a raw difference.
+
+The source-matched corpus run
+[48188577027](https://github.com/techrote/OrcaSlicer-PlanePath-fork/actions/runs/48188577027)
+at commit `3051be78615a06ec42719ffa169aecd9af3e724c` measured the default
+24 × 16 grid samples as follows:
+
+| Comparison | Raw float64 sequences identical | Largest raw coordinate difference | Integer projections identical |
+|---|---:|---:|---:|
+| Linux Release / Windows Release | 12 of 14 | 8.881784197001252e-16 grid units | 14 of 14 at each requested scale |
+| Linux Release / Linux ASan+UBSan | 14 of 14 | 0 | 14 of 14 at each requested scale |
+
+On Windows, one coordinate of sine ribbon differed by
+4.440892098500626e-16 grid units and one coordinate of layer braid differed by
+8.881784197001252e-16 grid units. The tested projections used grid steps of
+0.45, 0.406 and 0.73818 mm and Orca's 1e-6 mm integer-coordinate units.
+These finite observations do not guarantee identical snapping at every input or
+half-unit rounding boundary, and do not replace native clipping or G-code
+comparisons.
+
+That earlier Windows artifact used CRLF checkout bytes, so its recorded Lua and
+manifest byte hashes differ from Linux. Its recorded Git commit and tree match.
+The cumulative integration forces LF for packaged resources so future comparison
+can also require exact package-byte identity. User-imported package hashes retain
+their exact-byte meaning.
+
+The offline comparer accepts the workflow ZIPs directly or extracted artifact
+roots, validates sample coordinate hashes and invocation equality, and records
+source provenance. It reports checkout-byte differences independently. A
+projection uses the exact `floor(raw * scale_out + 0.5)` rule from
+`InfillPolylineOutput::scaled`, not Python's ties-to-even `round`.
+
+```sh
+python3 scripts/planepath/pattern-tests/compare_artifacts.py \
+  raw-linux.zip raw-windows.zip \
+  --grid-step-mm 0.45 --grid-step-mm 0.406 --grid-step-mm 0.73818 \
+  --require-snapped-identical --output raw-cross-platform.json
+```
+
+Use `--scale-out` to compare an exact coefficient captured from the native
+adapter. `--require-raw-identical` and `--require-package-bytes-identical` add
+strict gates when those properties are required. A failed requested gate returns
+status 1 while retaining the report; invalid or mismatched evidence returns
+status 2. The comparer executes neither scripts nor slicer geometry and cannot
+establish printed strength or manufacturing acceptance.
