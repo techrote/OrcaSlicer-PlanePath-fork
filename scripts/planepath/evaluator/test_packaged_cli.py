@@ -1,0 +1,155 @@
+"""Behavioral checks for accounting and custody; no simulated executable claim."""
+from contextlib import redirect_stdout
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+
+SPEC = importlib.util.spec_from_file_location(
+    "qualify_packaged_cli", Path(__file__).with_name("qualify-packaged-cli.py"))
+CLI = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(CLI)
+
+SOURCE = "a" * 40
+SELECTION = "org.planepath.seeded-ribbon@1.0.0#" + "b" * 64
+PREFIXES = ("top_surface", "bottom_surface", "internal_solid_infill")
+
+
+def invocation(seed=7):
+    return {prefix: {"selection": SELECTION, "parameters": {"seed": seed}}
+            for prefix in PREFIXES}
+
+
+def configuration_comments(seed=7):
+    lines = []
+    for prefix, expected in invocation(seed).items():
+        encoded = json.dumps(json.dumps(expected["parameters"], separators=(",", ":")))[1:-1]
+        lines += [
+            f"; {prefix}_pattern = scriptedplanepath",
+            f"; {prefix}_script_pattern = {SELECTION}",
+            f"; {prefix}_script_params = {encoded}",
+        ]
+    return "\n".join(lines)
+
+
+def write_project(path, source=SOURCE, selection=SELECTION):
+    config = {}
+    for prefix in PREFIXES:
+        config[prefix + "_pattern"] = "scriptedplanepath"
+        config[prefix + "_script_pattern"] = selection
+        config[prefix + "_script_params"] = '{"seed":7}'
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("Metadata/project_settings.config", json.dumps(config))
+        archive.writestr("3D/3dmodel.model",
+                        '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+                        f'<metadata name="planepath_source_commit">{source}</metadata></model>')
+
+
+class PackagedCliContracts(unittest.TestCase):
+    def test_modal_retraction_and_relative_extrusion_are_counted_separately(self):
+        metrics = CLI.gcode_metrics(
+            "G90\nM82\nG1 X0 Y0\nG1 X3 Y4 E1\nG1 X6 Y8 E0.75\n"
+            "M83\nG1 X9 Y12 E0.5\n")
+        self.assertAlmostEqual(metrics["extruding_xy_mm"], 10)
+        self.assertAlmostEqual(metrics["travel_xy_mm"], 5)
+        self.assertAlmostEqual(metrics["forward_filament_mm"], 1.5)
+        self.assertAlmostEqual(metrics["retracted_filament_mm"], .25)
+        self.assertEqual(metrics["positive_extruding_xy_moves"], 2)
+        self.assertEqual(metrics["unknown_origin_segments"], 1)
+
+    def test_coordinate_and_extrusion_resets_do_not_create_fake_motion(self):
+        metrics = CLI.gcode_metrics(
+            "G92 X10 Y20 E100\nG91\nG1 X3 Y4 E101\nG92 E0\n"
+            "M83\nG1 X0 Y0 E-0.2\nG1 X0 Y0 E0.2\n")
+        self.assertAlmostEqual(metrics["extruding_xy_mm"], 5)
+        self.assertAlmostEqual(metrics["forward_filament_mm"], 1.2)
+        self.assertEqual(metrics["positive_extruding_xy_moves"], 1)
+
+    def test_homing_invalidates_the_known_origin(self):
+        metrics = CLI.gcode_metrics(
+            "G92 X0 Y0 E0\nG1 X3 Y4 E1\nG28\nG1 X30 Y40\nG1 X33 Y44 E2\n")
+        self.assertAlmostEqual(metrics["extruding_xy_mm"], 10)
+        self.assertAlmostEqual(metrics["travel_xy_mm"], 0)
+        self.assertEqual(metrics["unknown_origin_segments"], 1)
+        self.assertEqual(metrics["homing_or_probe_commands"], 1)
+
+    def test_unhandled_geometry_and_nonfinite_values_are_rejected(self):
+        for code in ("G2 X1 Y2 E3", "G03 X1 Y2", "G20", "M200 D1.75",
+                     "T1", "G1 Xnan", "G1 Yinf", "G1 E1e999",
+                     "G1 X1 X2", "G1 A20", "G92 X1e308 Y0\nG1 X-1e308 E1"):
+            with self.subTest(code=code), self.assertRaises(ValueError):
+                CLI.gcode_metrics(code)
+
+    def test_effective_gcode_configuration_must_keep_all_context_pins_and_seed(self):
+        CLI.verify_gcode_invocation(configuration_comments(), invocation())
+        with self.assertRaisesRegex(ValueError, "effective scripted parameters"):
+            CLI.verify_gcode_invocation(configuration_comments(seed=8), invocation())
+        with self.assertRaises(ValueError):
+            CLI.verify_gcode_invocation(
+                configuration_comments().replace("top_surface_pattern = scriptedplanepath",
+                                                  "top_surface_pattern = rectilinear"),
+                invocation())
+        with self.assertRaises(ValueError):
+            CLI.verify_gcode_invocation("", invocation())
+
+    def test_native_project_source_and_all_package_pins_are_verified(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.3mf"
+            write_project(path)
+            self.assertEqual(CLI.project_identity(path, SOURCE, SELECTION), invocation())
+            with self.assertRaisesRegex(ValueError, "native project source"):
+                CLI.project_identity(path, "c" * 40, SELECTION)
+            with self.assertRaisesRegex(ValueError, "script_pattern"):
+                CLI.project_identity(path, SOURCE, SELECTION.replace("1.0.0", "1.0.1"))
+
+    def test_collection_requires_successful_exit_and_real_positive_motion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "fixture.3mf"
+            write_project(project)
+            destination = root / "output"
+            destination.mkdir()
+            case = {"pattern": "org.planepath.seeded-ribbon", "project": str(project),
+                    "project_sha256": CLI.sha256(project), "output": str(destination),
+                    "invocation": invocation()}
+            CLI.write_json(root / "invocation.json", {"cases": [case]})
+            CLI.write_json(root / "cli-exits.json",
+                           [{"pattern": case["pattern"], "exit_code": 0}])
+            gcode = destination / "plate_1.gcode"
+            gcode.write_text(configuration_comments() + "\nG92 X0 Y0 E0\nG1 X3 Y4\n",
+                             encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "positive linear XY extrusion"):
+                CLI.collect(root)
+            gcode.write_text(configuration_comments() + "\nG92 X0 Y0 E0\nG1 X3 Y4 E1\n",
+                             encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                CLI.collect(root)
+            evidence = CLI.read_json(root / "packaged-cli-evidence.json")
+            self.assertEqual(evidence["status"], "passed")
+            self.assertEqual(evidence["cases"][0]["gcode_sha256"], CLI.sha256(gcode))
+            CLI.write_json(root / "cli-exits.json",
+                           [{"pattern": case["pattern"], "exit_code": 1}])
+            with self.assertRaisesRegex(ValueError, "did not exit successfully"):
+                CLI.collect(root)
+
+    def test_collection_rejects_changed_project_after_prepare(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "fixture.3mf"
+            write_project(project)
+            case = {"pattern": "org.planepath.seeded-ribbon", "project": str(project),
+                    "project_sha256": CLI.sha256(project), "output": str(root),
+                    "invocation": invocation()}
+            CLI.write_json(root / "invocation.json", {"cases": [case]})
+            CLI.write_json(root / "cli-exits.json",
+                           [{"pattern": case["pattern"], "exit_code": 0}])
+            project.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "unchanged native project"):
+                CLI.collect(root)
+
+
+if __name__ == "__main__":
+    unittest.main()
