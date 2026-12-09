@@ -289,6 +289,7 @@ void PlanePathPatternDialog::select_pattern(const std::string &json)
         build_parameters(nlohmann::json::parse(resolved.canonical_params));
         m_notebook->ChangeSelection(0);
         m_status->SetLabel(_L("Choose parameters and generate a sample. The stored selection changes only when you choose Use pattern."));
+        m_status->Wrap(FromDIP(850));
         m_status->SetForegroundColour(GetForegroundColour());
     } catch (const std::exception &error) {
         // Preserve malformed or obsolete JSON so the user can repair it.
@@ -410,6 +411,7 @@ void PlanePathPatternDialog::preview()
         m_status->SetForegroundColour(GetForegroundColour());
         m_status->SetLabel(wxString::Format(_L("Raw sample: %zu points; %.2f mm path length. This includes any path outside the requested region."),
                                             result.points.size(), length * context.spacing));
+        m_status->Wrap(FromDIP(850));
         m_preview->set_path(std::move(result.points), context.max_x, context.max_y,
                             context.min_x, context.min_y);
     } catch (const std::exception &error) {
@@ -473,6 +475,7 @@ void PlanePathPatternDialog::import_package()
         refresh_catalogue(installed->selection());
         select_pattern("{}");
         m_status->SetLabel(_L("Package installed. Choose Use pattern to bind this context; Cancel leaves the project selection unchanged."));
+        m_status->Wrap(FromDIP(850));
     } catch (const std::exception &error) {
         set_error(error.what());
     }
@@ -493,6 +496,7 @@ void PlanePathPatternDialog::export_package()
         write_package_file(directory / "main.lua", package->source);
         m_status->SetForegroundColour(GetForegroundColour());
         m_status->SetLabel(_L("Source exported. Give a derived built-in package a new ID, edit the files, then use Import package to install it."));
+        m_status->Wrap(FromDIP(850));
     } catch (const std::exception &error) {
         set_error(error.what());
     }
@@ -507,6 +511,7 @@ void PlanePathPatternDialog::reload_packages()
         refresh_catalogue(selection);
         m_status->SetForegroundColour(GetForegroundColour());
         m_status->SetLabel(_L("Installed packages reloaded. Existing selections and parameters are unchanged."));
+        m_status->Wrap(FromDIP(850));
     } catch (const std::exception &error) {
         set_error(error.what());
     }
