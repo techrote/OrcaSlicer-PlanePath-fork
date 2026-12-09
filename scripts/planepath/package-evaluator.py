@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
@@ -18,7 +19,7 @@ import sys
 
 MANIFEST = "PLANEPATH-EVALUATOR.json"
 SOURCE_PATHS = (
-    "src", "deps", "cmake", "CMakeLists.txt", "build_win.bat", "version.inc",
+    "src", "deps", "deps_src", "cmake", "CMakeLists.txt", "build_win.bat", "version.inc",
     "scripts/planepath", "resources/planepath", "examples/planepath",
 )
 
@@ -61,7 +62,41 @@ def copy_tree(source: Path, target: Path) -> None:
     shutil.copytree(source, target, dirs_exist_ok=True)
 
 
-def package(source: Path, output: Path, expected_sha: str) -> dict:
+
+def lua_identity(source: Path, prefix: Path) -> dict:
+    recipe_root = source / "deps" / "Lua"
+    recipe = (recipe_root / "CMakeLists.txt").read_text(encoding="utf-8")
+    declaration = re.search(r'set\(PLANEPATH_LUA_REVISION\s+"([^"]+)"\)', recipe)
+    source_pin = re.search(r'URL_HASH\s+SHA256=([0-9a-f]{64})',
+                           (recipe_root / "Lua.cmake").read_text(encoding="utf-8"))
+    if not declaration or not source_pin:
+        raise ValueError("the Lua source recipe is missing its explicit profile or upstream digest")
+    installed_config = prefix / "lib/cmake/PlanePathLua/PlanePathLuaConfig.cmake"
+    if not installed_config.is_file() or is_link(installed_config):
+        raise ValueError("installed Lua package identity is missing or linked")
+    installed = re.search(r'set\(PlanePathLua_REVISION\s+"([^"]+)"\)',
+                          installed_config.read_text(encoding="utf-8"))
+    if not installed or installed.group(1) != declaration.group(1):
+        raise ValueError("installed Lua profile does not match the evaluator source")
+    archives = [prefix / "lib" / name for name in ("planepath_lua55.lib", "libplanepath_lua55.a")
+                if (prefix / "lib" / name).is_file()]
+    if len(archives) != 1 or is_link(archives[0]) or archives[0].stat().st_size == 0:
+        raise ValueError("expected exactly one regular installed Release Lua archive")
+    reject_linked_tree(recipe_root)
+    digest = hashlib.sha256()
+    for path in sorted(recipe_root.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(recipe_root).as_posix().encode("utf-8") + b"\0")
+            digest.update(path.read_bytes() + b"\0")
+    return {
+        "revision": declaration.group(1),
+        "upstream_archive_sha256": source_pin.group(1),
+        "recipe_sha256": digest.hexdigest(),
+        "static_archive": archives[0].name,
+        "static_archive_sha256": sha256(archives[0]),
+    }
+
+def package(source: Path, output: Path, expected_sha: str, lua_prefix: Path | None = None) -> dict:
     source = source.resolve(strict=True)
     output = output.resolve(strict=True)
     commit = git(source, "rev-parse", "HEAD")
@@ -76,6 +111,9 @@ def package(source: Path, output: Path, expected_sha: str) -> dict:
     untracked = git(source, "ls-files", "--others", "--exclude-standard", "--", *SOURCE_PATHS)
     if untracked:
         raise ValueError(f"untracked build inputs are not part of {commit}:\n{untracked}")
+    if lua_prefix is None:
+        lua_prefix = source / "deps/build/OrcaSlicer_dep/usr/local"
+    lua_profile = lua_identity(source, lua_prefix)
     executables = [p for p in output.iterdir() if p.is_file() and p.name.lower() in
                    {"orca-slicer.exe", "orcaslicer.exe"}]
     if len(executables) != 1:
@@ -124,6 +162,7 @@ def package(source: Path, output: Path, expected_sha: str) -> dict:
         "disposition": "Draft / HOLD; printing and manufacturing acceptance not established",
         "source_commit": commit,
         "source_tree": git(source, "rev-parse", "HEAD^{tree}"),
+        "lua_profile": lua_profile,
         "repository": os.environ.get("GITHUB_REPOSITORY", "techrote/OrcaSlicer-PlanePath-fork"),
         "workflow_run": os.environ.get("GITHUB_RUN_ID", ""),
         "workflow_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
@@ -144,9 +183,11 @@ def main() -> int:
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--expected-source", required=True)
+    parser.add_argument("--lua-prefix", type=Path,
+                        help="Actual installed prefix linked by this evaluator's source build")
     args = parser.parse_args()
     try:
-        result = package(args.source, args.package, args.expected_source)
+        result = package(args.source, args.package, args.expected_source, args.lua_prefix)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"PlanePath evaluator packaging failed: {error}", file=sys.stderr)
         return 1

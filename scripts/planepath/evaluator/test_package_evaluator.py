@@ -34,6 +34,16 @@ class EvaluatorPackagingTests(unittest.TestCase):
         templates.mkdir(parents=True)
         for name in ("START-HERE.md", "Verify-Evaluator.ps1"):
             shutil.copyfile(HERE / name, templates / name)
+        recipe = self.source / "deps/Lua"
+        recipe.mkdir(parents=True)
+        (recipe / "CMakeLists.txt").write_text('set(PLANEPATH_LUA_REVISION "5.5.1-pp2")\n', encoding="utf-8")
+        (recipe / "Lua.cmake").write_text("URL_HASH SHA256=" + "a" * 64 + "\n", encoding="utf-8")
+        self.lua_prefix = root / "lua-install"
+        (self.lua_prefix / "lib/cmake/PlanePathLua").mkdir(parents=True)
+        (self.lua_prefix / "lib/cmake/PlanePathLua/PlanePathLuaConfig.cmake").write_text(
+            'set(PlanePathLua_REVISION "5.5.1-pp2")\n', encoding="utf-8")
+        (self.lua_prefix / "lib/planepath_lua55.lib").write_bytes(
+            b"synthetic static library fixture; never linked")
         self.git("init", "-q")
         self.git("config", "user.name", "PlanePath fixture")
         self.git("config", "user.email", "fixture@example.invalid")
@@ -45,7 +55,7 @@ class EvaluatorPackagingTests(unittest.TestCase):
         return subprocess.check_output(["git", "-C", str(self.source), *args], text=True).strip()
 
     def build(self):
-        return PACKAGE.package(self.source, self.output, self.sha)
+        return PACKAGE.package(self.source, self.output, self.sha, self.lua_prefix)
 
     def verifier(self):
         shell = shutil.which("pwsh") or shutil.which("powershell")
@@ -61,6 +71,9 @@ class EvaluatorPackagingTests(unittest.TestCase):
         manifest = self.build()
         self.assertEqual(manifest["source_commit"], self.sha)
         self.assertEqual(manifest["source_tree"], self.git("rev-parse", "HEAD^{tree}"))
+        self.assertEqual(manifest["lua_profile"]["revision"], "5.5.1-pp2")
+        self.assertEqual(manifest["lua_profile"]["static_archive_sha256"],
+                         PACKAGE.sha256(self.lua_prefix / "lib/planepath_lua55.lib"))
         named = {item["path"] for item in manifest["files"]}
         delivered = {p.relative_to(self.output).as_posix() for p in self.output.rglob("*") if p.is_file()}
         self.assertEqual(named | {"PLANEPATH-EVALUATOR.json"}, delivered)
@@ -74,6 +87,19 @@ class EvaluatorPackagingTests(unittest.TestCase):
 
     def test_dirty_geometry_source_rejected(self):
         (self.source / "src" / "fixture.cpp").write_text("int source_fixture = 2;\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.build()
+
+    def test_stale_installed_lua_profile_rejected(self):
+        (self.lua_prefix / "lib/cmake/PlanePathLua/PlanePathLuaConfig.cmake").write_text(
+            'set(PlanePathLua_REVISION "5.5.1-pp1")\n', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.build()
+        self.assertFalse((self.output / "000-PlanePath.bat").exists())
+
+    def test_untracked_compiled_vendored_input_rejected(self):
+        (self.source / "deps_src").mkdir()
+        (self.source / "deps_src/extra.cpp").write_text("untracked compiled fixture\n", encoding="utf-8")
         with self.assertRaises(ValueError):
             self.build()
 

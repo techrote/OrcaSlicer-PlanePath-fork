@@ -1,0 +1,147 @@
+name: PlanePath Lua cache refresh
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+      cache-platform:
+        required: true
+        type: string
+      base-cache-key:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    name: Rebuild current Lua in a verified dependency prefix
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: false
+
+      - name: Compute the current complete dependency key
+        id: keys
+        shell: bash
+        env:
+          PLANEPATH_CACHE_KEY: ${{ inputs.cache-platform }}-cache-orcaslicer_deps-build-${{ hashFiles('deps/**') }}
+        run: echo "key=$PLANEPATH_CACHE_KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether the complete current cache already exists
+        id: current_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ github.workspace }}/deps/build/OrcaSlicer_dep
+          key: ${{ steps.keys.outputs.key }}
+          lookup-only: true
+
+      - name: Verify the exact baseline has no unrelated dependency changes
+        id: scope
+        if: steps.current_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python scripts/planepath/refresh-lua-cache.py prepare --source . --outputs "$env:GITHUB_OUTPUT"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Runs under the calling PR's merge ref, which can restore its own cache.
+      # No broad restore key and no cross-ref cache access are used.
+      - name: Restore the exact compatible baseline prefix
+        id: base_cache
+        if: steps.scope.outputs.eligible == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ github.workspace }}/deps/build/OrcaSlicer_dep
+          key: ${{ inputs.base-cache-key }}
+
+      - uses: lukka/get-cmake@latest
+        if: steps.base_cache.outputs.cache-hit == 'true'
+        with:
+          cmakeVersion: "~4.3.0"
+          useLocalCache: true
+          useCloudCache: true
+
+      - uses: microsoft/setup-msbuild@v3
+        if: steps.base_cache.outputs.cache-hit == 'true' && runner.os == 'Windows'
+
+      - name: Retain an inventory and remove only the old Lua installation
+        if: steps.base_cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          $planepath_prefix = Join-Path $env:GITHUB_WORKSPACE "deps/build/OrcaSlicer_dep/usr/local"
+          $planepath_inventory = Join-Path $env:RUNNER_TEMP "planepath-nonlua-before.json"
+          python scripts/planepath/refresh-lua-cache.py reset --prefix "$planepath_prefix" --inventory "$planepath_inventory"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build the current Lua recipe with Windows clang-cl
+        if: steps.base_cache.outputs.cache-hit == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $planepath_destination = ($env:GITHUB_WORKSPACE + "/deps/build/OrcaSlicer_dep").Replace('\', '/')
+          $env:ORCA_DEPS_CMAKE_ARGS = '-DPLANEPATH_LUA_ONLY=ON -DDESTDIR="' + $planepath_destination + '"'
+          .\build_win.bat -d --arch x64 --deps-dir .pp-lua-refresh -l -x --deps-target dep_Lua
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build the current Lua recipe with Linux Clang
+        if: steps.base_cache.outputs.cache-hit == 'true' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          cmake -S deps -B .pp-lua-refresh -G Ninja \
+            -DPLANEPATH_LUA_ONLY=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+            -DDESTDIR="$GITHUB_WORKSPACE/deps/build/OrcaSlicer_dep"
+          cmake --build .pp-lua-refresh --target dep_Lua --config Release --parallel 2
+
+      - name: Run linked static-import and production-runtime gates
+        if: steps.base_cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          $planepath_prefix = Join-Path $env:GITHUB_WORKSPACE "deps/build/OrcaSlicer_dep/usr/local"
+          if ($IsWindows) {
+            $planepath_vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+            $planepath_vs_version = & $planepath_vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+            $planepath_vs_major = [int]($planepath_vs_version.Split('.')[0])
+            $planepath_generator = switch ($planepath_vs_major) {
+              17 { "Visual Studio 17 2022" }
+              18 { "Visual Studio 18 2026" }
+              default { throw "Unsupported Visual Studio generator for verified Lua refresh." }
+            }
+            $planepath_compiler_args = @("-G", $planepath_generator, "-A", "x64", "-T", "ClangCL")
+          }
+          else {
+            $planepath_compiler_args = @("-G", "Ninja", "-DCMAKE_C_COMPILER=/usr/bin/clang", "-DCMAKE_CXX_COMPILER=/usr/bin/clang++")
+          }
+          foreach ($suite in @("lua-dep-smoke", "lua-runtime-tests")) {
+            $planepath_test_build = ".pp-refresh-" + $suite
+            cmake -S "scripts/planepath/$suite" -B $planepath_test_build @planepath_compiler_args -DPLANEPATH_LUA_PREFIX="$planepath_prefix" -DCMAKE_BUILD_TYPE=Release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build $planepath_test_build --config Release --parallel 2
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            ctest --test-dir $planepath_test_build -C Release --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Verify the installed profile and every unchanged dependency file
+        if: steps.base_cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          $planepath_prefix = Join-Path $env:GITHUB_WORKSPACE "deps/build/OrcaSlicer_dep/usr/local"
+          $planepath_inventory = Join-Path $env:RUNNER_TEMP "planepath-nonlua-before.json"
+          python scripts/planepath/refresh-lua-cache.py verify --source . --prefix "$planepath_prefix" --inventory "$planepath_inventory"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save the qualified prefix under the new complete dependency hash
+        if: success() && steps.base_cache.outputs.cache-hit == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ github.workspace }}/deps/build/OrcaSlicer_dep
+          key: ${{ steps.keys.outputs.key }}
+
+      - name: Leave unavailable or incompatible baselines to the normal full build
+        if: steps.current_cache.outputs.cache-hit != 'true' && steps.base_cache.outputs.cache-hit != 'true'
+        run: echo "No exact compatible baseline was reused; normal dependency checking will build the current complete graph."

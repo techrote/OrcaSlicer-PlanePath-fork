@@ -508,7 +508,7 @@ jobs:
         env:
           PLANEPATH_ARCH: ${{ inputs.arch }}
         run: |
-          python scripts/planepath/package-evaluator.py --source . --package "$env:BUILD_DIR/OrcaSlicer" --expected-source "${{ github.sha }}"
+          python scripts/planepath/package-evaluator.py --source . --package "$env:BUILD_DIR/OrcaSlicer" --expected-source "${{ github.sha }}" --lua-prefix "${{ inputs.cache-path }}/usr/local"
           & "$env:BUILD_DIR/OrcaSlicer/Verify-Evaluator.ps1"
           if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -517,15 +517,15 @@ jobs:
         shell: pwsh
         timeout-minutes: 2
         run: |
-          $profile = Join-Path "$env:BUILD_DIR/OrcaSlicer" "userdata"
-          if (Test-Path -LiteralPath $profile) { throw "Evaluator smoke test requires a fresh profile directory." }
+          $planePathSmokeProfile = Join-Path "$env:BUILD_DIR/OrcaSlicer" "userdata"
+          if (Test-Path -LiteralPath $planePathSmokeProfile) { throw "Evaluator smoke test requires a fresh profile directory." }
           try {
             & "$env:BUILD_DIR/OrcaSlicer/000-PlanePath.bat" --help
             if ($LASTEXITCODE -ne 0) { throw "The actual evaluator rejected its launcher arguments: $LASTEXITCODE" }
           }
           finally {
             # Only the fresh, isolated smoke-test profile can exist here.
-            if (Test-Path -LiteralPath $profile) { Remove-Item -LiteralPath $profile -Recurse -Force }
+            if (Test-Path -LiteralPath $planePathSmokeProfile) { Remove-Item -LiteralPath $planePathSmokeProfile -Recurse -Force }
           }
           & "$env:BUILD_DIR/OrcaSlicer/Verify-Evaluator.ps1"
 

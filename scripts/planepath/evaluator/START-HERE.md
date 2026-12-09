@@ -46,7 +46,10 @@ inspect paths produced for the actual model and layer settings.
 ## Source and artifact identity
 
 **PLANEPATH-EVALUATOR.json** records the exact source commit/tree, workflow run and
-SHA-256 of each packaged file. In PowerShell, run:
+SHA-256 of each packaged file. It also records the actual installed Lua profile,
+upstream source digest, private recipe digest and linked static archive digest;
+packaging rejects a profile that disagrees with the checked-out source.
+In PowerShell, run:
 
 ~~~powershell
 powershell -NoProfile -File .\Verify-Evaluator.ps1
