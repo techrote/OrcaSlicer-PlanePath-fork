@@ -21,7 +21,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: planepath-ci-${{ github.event.pull_request.number || github.ref }}
+  # Qualification PR29 retains the previous full build while its final candidate
+  # starts. Other pull requests keep the normal superseding-build cancellation.
+  group: planepath-ci-${{ github.event.pull_request.number || github.ref }}${{ github.event.pull_request.number == 29 && format('-{0}', github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: true
 
 jobs:
