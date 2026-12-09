@@ -104,7 +104,7 @@ TEST_CASE("Ordered clipping preserves ordinary native clipped geometry",
           "[ScriptedPathClipping][PlanePathConformance]")
 {
     const auto region=clip_hole();
-    for (const Points source : {
+    for (const Points &source : {
         Points{{-20,20},{120,20},{120,50},{-20,50},{-20,80},{120,80}},
         Points{{10,-20},{30,120},{70,-20},{90,120}},
         Points{{-20,10},{120,90},{-20,70},{120,30}}
