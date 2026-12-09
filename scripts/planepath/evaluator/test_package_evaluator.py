@@ -103,6 +103,13 @@ class EvaluatorPackagingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build()
 
+    def test_untracked_embedded_windows_icon_rejected(self):
+        icon = self.source / "resources/images/OrcaSlicer.ico"
+        icon.parent.mkdir(parents=True)
+        icon.write_bytes(b"untracked resource compiler input")
+        with self.assertRaises(ValueError):
+            self.build()
+
     def test_staged_geometry_source_rejected(self):
         (self.source / "src" / "fixture.cpp").write_text("int source_fixture = 3;\n", encoding="utf-8")
         self.git("add", ".")

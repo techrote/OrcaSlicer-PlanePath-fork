@@ -20,7 +20,8 @@ import sys
 MANIFEST = "PLANEPATH-EVALUATOR.json"
 SOURCE_PATHS = (
     "src", "deps", "deps_src", "cmake", "CMakeLists.txt", "build_win.bat", "version.inc",
-    "scripts/planepath", "resources/planepath", "examples/planepath",
+    "scripts/planepath", "resources/planepath", "resources/images/OrcaSlicer.ico",
+    "examples/planepath",
 )
 
 
