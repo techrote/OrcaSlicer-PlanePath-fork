@@ -218,7 +218,8 @@ PlanePathPatternDialog::PlanePathPatternDialog(wxWindow *parent, const std::stri
     main->Add(sample, 0, wxEXPAND | wxALL, FromDIP(10));
     auto *note = new wxStaticText(this, wxID_ANY,
         _L("Raw generator sample at 0.45 mm spacing and 0.20 mm layer height. Dashed outline: requested region. "
-           "Orange: start; blue: end. Use OrcaSlicer's Preview after slicing for clipped extrusion and travel."));
+           "Orange: start; blue: end. Density sets nominal spacing; coverage can be incomplete, especially in narrow regions. "
+           "Use OrcaSlicer's Preview after slicing to inspect clipped extrusion and travel."));
     note->Wrap(FromDIP(850));
     main->Add(note, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
     m_status = new wxStaticText(this, wxID_ANY, wxEmptyString);

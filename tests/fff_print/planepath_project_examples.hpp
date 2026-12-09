@@ -33,7 +33,8 @@ inline std::string export_and_reload_planepath_project(const std::filesystem::pa
     exported.model_info->metadata_items["planepath_source_commit"] = source_commit;
     exported.model_info->metadata_items["planepath_physical_acceptance"] = "not established";
 
-    DynamicPrintConfig config(source_config);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.apply(source_config);
     // Test::init_print also enables this option on its effective config.
     config.set_key_value("gcode_comments", new ConfigOptionBool(true));
     PlateData plate;
@@ -90,19 +91,51 @@ inline std::string export_and_reload_planepath_project(const std::filesystem::pa
         }
     }
 
+    for (std::size_t object = 0; object < restored.objects.size(); ++object) {
+        CAPTURE(object);
+        const auto *before_object = source_model.objects[object];
+        const auto *after_object = restored.objects[object];
+        REQUIRE(before_object);
+        REQUIRE(after_object);
+        REQUIRE(after_object->instances.size() == before_object->instances.size());
+        REQUIRE(after_object->volumes.size() == before_object->volumes.size());
+        REQUIRE_FALSE(after_object->instances.empty());
+        REQUIRE_FALSE(after_object->volumes.empty());
+        for (const auto *instance : after_object->instances) REQUIRE(instance);
+        for (const auto *volume : after_object->volumes) REQUIRE(volume);
+    }
     const auto before = source_model.mesh().bounding_box();
     const auto after = restored.mesh().bounding_box();
-    CHECK(before.min.isApprox(after.min, 1e-6f));
-    CHECK(before.max.isApprox(after.max, 1e-6f));
-    for (std::size_t object = 0; object < restored.objects.size(); ++object) {
-        CHECK(restored.objects[object]->instances.size() == source_model.objects[object]->instances.size());
-        CHECK(restored.objects[object]->volumes.size() == source_model.objects[object]->volumes.size());
+    const auto min_error = (before.min - after.min).cwiseAbs().eval();
+    const auto max_error = (before.max - after.max).cwiseAbs().eval();
+    // Model vertices are floats while 3MF transforms are decimal doubles.
+    // Compare physical distances: relative isApprox cannot tolerate any
+    // nonzero serialization residual when the reference bound is zero.
+    constexpr float coordinate_tolerance_mm = 1e-6f;
+    for (Eigen::Index axis = 0; axis < 3; ++axis) {
+        CAPTURE(axis, before.min[axis], after.min[axis], before.max[axis], after.max[axis],
+                min_error[axis], max_error[axis]);
+        REQUIRE(min_error[axis] <= coordinate_tolerance_mm);
+        REQUIRE(max_error[axis] <= coordinate_tolerance_mm);
     }
+
+    // Native JSON import performs legacy conversion and can omit defaults.
+    // As in the CLI, compose the loaded values onto the complete core config
+    // before Print::apply. The nine persistence checks above use the raw import
+    // so this hydration cannot hide missing package pins or parameters.
+    DynamicPrintConfig effective_config = DynamicPrintConfig::full_print_config();
+    effective_config.apply(restored_config);
+    const auto *nozzles = effective_config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto *filaments = effective_config.option<ConfigOptionFloats>("filament_diameter");
+    REQUIRE(nozzles);
+    REQUIRE(filaments);
+    REQUIRE_FALSE(nozzles->values.empty());
+    REQUIRE_FALSE(filaments->values.empty());
 
     // Exercise the loaded project's actual configuration and geometry through
     // the normal slicing/G-code path, rather than only comparing ZIP contents.
     Print print;
-    print.apply(restored, restored_config);
+    print.apply(restored, effective_config);
     const auto validation = print.validate();
     INFO(validation.string);
     REQUIRE(validation.string.empty());

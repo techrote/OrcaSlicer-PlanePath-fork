@@ -24,6 +24,13 @@ Perimeters, bridge substitutions, narrow-region handling, line width, flow and
 G-code remain OrcaSlicer's responsibility. A rejected pattern or invalid parameter
 must stop slicing with an error; do not treat missing fill as a successful slice.
 
+Script density sets nominal spacing; it does not guarantee surface coverage.
+Even a 100% density request can leave gaps, particularly in narrow or thin
+regions. Normal narrow-region substitutions remain enabled by default; the
+native geometry qualification matrix disables them intentionally to measure the
+scripted paths directly. The raw sample does not measure clipped coverage or
+extrusion volume. Inspect the actual sliced Preview for your model and settings.
+
 ## Author a package
 
 Use **Export source** in the pattern laboratory to copy the selected manifest and
