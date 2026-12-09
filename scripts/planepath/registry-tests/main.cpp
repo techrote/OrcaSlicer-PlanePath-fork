@@ -167,7 +167,11 @@ void resolution_checks()
     rejects([&] { registry.snapshot()->resolve(package->selection(),"{}"); },"new snapshot does not silently rebind old hash");
     for (const auto &builtin : snapshot->patterns()) {
         if (!builtin->builtin) continue;
-        rejects([&] { registry.install(builtin->canonical_manifest,builtin->source+"-- changed",true); },
+        auto candidate=Json::parse(builtin->canonical_manifest);
+        candidate["traits"]["ordering"]="preserve_source";
+        check(PatternRegistry::parse_package(candidate.dump(),builtin->source+"-- changed") != nullptr,
+              "builtin replacement fixture satisfies imported ordering policy");
+        rejects([&] { registry.install(candidate.dump(),builtin->source+"-- changed",true); },
                 "built-ins cannot be shadowed by explicit local replacement");
         break;
     }
@@ -243,6 +247,55 @@ void transaction_and_seed_checks(const fs::path &root)
     restored.load_user_directory(directory);
     check(restored.snapshot()->resolve(package->selection(),"{}").package->source==source,
           "failed transaction preserves previously committed package bytes");
+}
+
+
+void ordering_policy_checks(const fs::path &root)
+{
+    PatternRegistry registry;
+    const auto before=registry.snapshot();
+    const auto hilbert=before->find("org.planepath.hilbert");
+    check(hilbert && hilbert->builtin && !hilbert->preserve_source_order,
+          "trusted Hilbert retains native optimizable ordering");
+    auto candidate=Json::parse(hilbert->canonical_manifest);
+    candidate["id"]="org.planepath.test.imported-ordering";
+    try {
+        PatternRegistry::parse_package(candidate.dump(),hilbert->source);
+        check(false,"imported optimizable package rejected before execution");
+    } catch (const std::invalid_argument &error) {
+        check(std::string(error.what()).find("require preserve_source ordering") != std::string::npos,
+              "unsupported imported ordering has an explicit admission diagnostic");
+    }
+    rejects([&]{registry.install(candidate.dump(),hilbert->source);},
+            "in-memory install cannot opt into unbounded native ordering");
+    check(registry.snapshot()==before,"rejected ordering publishes no registry generation");
+    const auto fresh=root/"rejected-ordering-write";
+    rejects([&]{registry.install_and_save(candidate.dump(),hilbert->source,fresh);},
+            "persistent install rejects unsupported ordering before staging");
+    check(!fs::exists(fresh),"ordering rejection creates no package directory");
+
+    // Reproduce a formerly accepted on-disk envelope, including its correct
+    // content selection, so reload must enforce policy independently of hashing.
+    const auto legacy=PatternRegistry::parse_package(candidate.dump(),hilbert->source,true);
+    const auto legacy_directory=root/"legacy-ordering";
+    fs::create_directory(legacy_directory);
+    write_file(legacy_directory/"package.json",envelope(*legacy).dump());
+    rejects([&]{registry.load_user_directory(legacy_directory);},
+            "historical optimizable user package cannot bypass policy through reload");
+    check(registry.snapshot()==before,"rejected disk policy leaves the snapshot intact");
+
+    candidate["traits"]["ordering"]="preserve_source";
+    const auto accepted=registry.install(candidate.dump(),hilbert->source);
+    check(!accepted->builtin && accepted->preserve_source_order &&
+          accepted->traits.collection_no_sort && accepted->traits.layer_forbids_reverse,
+          "explicit source-order derivative has bounded downstream ordering traits");
+    const auto retained=registry.snapshot();
+    candidate["traits"]["ordering"]="optimizable";
+    rejects([&]{registry.install(candidate.dump(),hilbert->source,true);},
+            "explicit replacement cannot remove the imported ordering restriction");
+    check(registry.snapshot()==retained &&
+          retained->resolve(accepted->selection(),"{}").package==accepted,
+          "rejected ordering replacement preserves the exact installed package");
 }
 
 void context_checks()
@@ -378,6 +431,7 @@ int main(int argc,char **argv)
         resolution_checks();
         builtin_corpus_checks();
         transaction_and_seed_checks(root.path);
+        ordering_policy_checks(root.path);
         context_checks();
         concurrent_snapshots();
         persistence_checks(root.path);

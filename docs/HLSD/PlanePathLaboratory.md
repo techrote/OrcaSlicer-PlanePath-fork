@@ -17,13 +17,15 @@ The implementation is an experimental geometry and authoring facility. A generat
 | Extrusion | Normal Orca flow assigns width, height and volume. Package ordering controls survive in extrusion collections and path reversibility. |
 | Planning | Orca performs travel planning and emits G-code. The native Preview displays this result. |
 
-Lua receives the requested fill-aligned bounding rectangle, not the polygon topology. Bounds-adaptive patterns can select a long-stroke direction or modulate spacing across that rectangle. Actual contours, holes and islands are handled by the native clipping stage. A continuous source path can become many printable fragments; the adapter does not invent extrusion connections across voids. Ordered built-ins and all imported packages use bounded clipping of directed source segments. This retains repeated visits and avoids a potentially quadratic nearest-source restoration. An imported package cannot evade these host limits by requesting optimizable ordering. The trusted optimizable Hilbert reference and native patterns retain their bulk clipping path.
+Lua receives the requested fill-aligned bounding rectangle, not the polygon topology. Bounds-adaptive patterns can select a long-stroke direction or modulate spacing across that rectangle. Actual contours, holes and islands are handled by the native clipping stage. A continuous source path can become many printable fragments; the adapter does not invent extrusion connections across voids. Ordered built-ins and all imported packages use bounded clipping of directed source segments. This retains repeated visits and avoids a potentially quadratic nearest-source restoration. ABI 1 imports must declare `preserve_source` ordering. An `optimizable` user package is rejected explicitly because native 2-opt path chaining is outside the bounded scripted contract. The trusted optimizable Hilbert reference and native patterns retain their bulk clipping path.
 
 Scripted sparse infill is not part of this interface. The existing sparse anchor path rejects the scripted sentinel. A lower-level aligned-output regression exercises the concrete clipper without enabling sparse scripts in process settings.
 
 ## Package contract
 
 A source package consists of `pattern.json` and a sibling `main.lua`. The manifest declares API version 1, a stable ID, version, display metadata, output-domain policy, capabilities and a typed parameter schema. Supported parameter types are number, integer, boolean and enum. The registry accepts at most 32 declared parameters; numeric values must be finite, within their declared range and within the host's absolute numeric ceiling.
+
+When deriving the built-in native Hilbert reference, assign a new ID and change its ordering declaration to `preserve_source` before import. Export retains the exact package bytes; it does not rewrite that policy silently.
 
 The content pin is SHA-256 over the canonical manifest, a NUL separator and the exact source bytes. Execution requires the complete pin. A bare ID is only a metadata lookup. Modifying a package therefore does not silently change an existing project's invocation. Built-in resources use LF line endings on every checkout so package identity is not dependent on Windows Git line-ending conversion.
 

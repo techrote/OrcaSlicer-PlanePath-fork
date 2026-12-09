@@ -422,6 +422,7 @@ TEST_CASE("Invalid scripted geometry aborts the normal slicing pipeline",
     Json manifest=Json::parse(reference->canonical_manifest);
     manifest["id"]="org.planepath.test.invalid-output";
     manifest["domain"]="rectangle";
+    manifest["traits"]["ordering"]="preserve_source";
     const auto bad=registry.install(manifest.dump(),
         "function generate(ctx,out) out:point(ctx.min_x,ctx.min_y) out:point(0/0,0) end");
     auto config=solid_config(bad->selection());
@@ -490,6 +491,7 @@ TEST_CASE("Scripted coordinate overflow is rejected before any native point emis
     Json manifest=Json::parse(reference->canonical_manifest);
     manifest["id"]="org.planepath.test.scaled-overflow";
     manifest["domain"]="rectangle";
+    manifest["traits"]["ordering"]="preserve_source";
     const auto package=registry.install(manifest.dump(),
         "function generate(ctx,out) out:point(0,0) out:point(2305843.009213694,1) end");
     class Probe final : public FillScriptedPlanePath {

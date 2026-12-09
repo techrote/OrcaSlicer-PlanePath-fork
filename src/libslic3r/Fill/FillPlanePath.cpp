@@ -188,7 +188,7 @@ void FillPlanePath::_fill_surface_single(
                     // the center cannot be used for this: along the Octagram Spiral the radius
                     // oscillates by far more than the ring spacing, so fragments of different
                     // rings would interleave.
-                    restore_source_path_order(polyline, polylines);
+                    if (!bounded_script) restore_source_path_order(polyline, polylines);
                     chained = std::move(polylines);
                     if (params.fill_order == SurfaceFillOrder::Inward) {
                         // The source path runs from the center outwards; flip everything for inward.
@@ -216,6 +216,8 @@ void FillScriptedPlanePath::configure(PlanePath::ResolvedPattern invocation, con
 {
     if (!invocation.package)
         throw SlicingError("Scripted PlanePath package is unresolved");
+    if (!invocation.package->builtin && !invocation.package->preserve_source_order)
+        throw SlicingError("Scripted PlanePath user packages require preserve_source ordering");
     m_invocation = std::make_shared<const PlanePath::ResolvedPattern>(std::move(invocation));
     m_print = print;
 }
@@ -233,8 +235,8 @@ bool FillScriptedPlanePath::is_self_crossing() { return traits().self_crossing; 
 bool FillScriptedPlanePath::uses_bounded_clipping() const
 {
     (void)traits();
-    // Imported packages cannot opt out of host work limits by requesting native
-    // chaining. The trusted optimizable Hilbert reference retains bulk parity.
+    // User packages require preserved source order and cannot enter unbounded
+    // native chaining. The trusted optimizable Hilbert reference retains parity.
     return !m_invocation->package->builtin || m_invocation->package->preserve_source_order;
 }
 

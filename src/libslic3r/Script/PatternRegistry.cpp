@@ -169,6 +169,8 @@ std::shared_ptr<const PatternDescriptor> PatternRegistry::parse_package(const st
     const auto origin = text_field(traits, "origin", 32), ordering = text_field(traits, "ordering", 32);
     if (origin != "bounds_min" && origin != "centered") invalid("unsupported origin");
     if (ordering != "preserve_source" && ordering != "optimizable") invalid("unsupported ordering");
+    if (!builtin && ordering != "preserve_source")
+        invalid("ABI 1 user packages require preserve_source ordering");
     if (!traits.contains("self_crossing") || !traits.at("self_crossing").is_boolean() ||
         !traits.contains("smoothable") || !traits.at("smoothable").is_boolean() || traits.at("smoothable").get<bool>())
         invalid("ABI 1 requires a boolean crossing trait and smoothable=false");

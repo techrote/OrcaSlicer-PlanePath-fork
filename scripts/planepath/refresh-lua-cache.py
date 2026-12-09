@@ -43,7 +43,9 @@ def source_revision(source: Path) -> str:
 
 
 def compatible_dependency_scope(source: Path, base: str) -> tuple[bool, str]:
-    changed = git(source, "diff", "--name-only", base, "HEAD", "--", *DEPENDENCY_INPUTS).splitlines()
+    # A rename into deps/Lua must still expose deletion of the old non-Lua input.
+    changed = git(source, "diff", "--no-renames", "--name-only", base, "HEAD",
+                  "--", *DEPENDENCY_INPUTS).splitlines()
     outside = [path for path in changed if not path.startswith("deps/Lua/")]
     if outside:
         return False, "Non-Lua dependency inputs changed: " + ", ".join(outside)
