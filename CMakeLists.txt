@@ -1004,7 +1004,7 @@ endif()
 set(PlanePathLua_DIR "${_planepath_lua_config}" CACHE PATH "Orca pinned Lua config" FORCE)
 find_package(PlanePathLua 5.5.1 EXACT CONFIG REQUIRED
     PATHS "${_planepath_lua_config}" NO_DEFAULT_PATH)
-if(NOT PlanePathLua_REVISION STREQUAL "5.5.1-pp1")
+if(NOT PlanePathLua_REVISION STREQUAL "5.5.1-pp2")
     message(FATAL_ERROR "Unreviewed PlanePathLua revision: ${PlanePathLua_REVISION}")
 endif()
 get_target_property(_planepath_lua_type PlanePathLua::Lua TYPE)

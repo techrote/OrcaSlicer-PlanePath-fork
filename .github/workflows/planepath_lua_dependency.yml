@@ -52,6 +52,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+      - name: Install numeric and collation locale fixtures
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo locale-gen de_DE.UTF-8 en_US.UTF-8
       - name: Configure Orca dependency superbuild
         shell: pwsh
         run: |
@@ -80,7 +84,7 @@ jobs:
         shell: pwsh
         run: |
           $prefix = Join-Path $env:GITHUB_WORKSPACE '.pp005-deps/OrcaSlicer_dep/usr/local'
-          cmake -S scripts/planepath/lua-runtime-tests -B .pp005-runtime -DPLANEPATH_LUA_PREFIX="$prefix"
+          cmake -S scripts/planepath/lua-runtime-tests -B .pp005-runtime -DPLANEPATH_LUA_PREFIX="$prefix" -DPLANEPATH_REQUIRE_LOCALE_VARIATION=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and run production sandbox adversarial tests
         shell: pwsh
@@ -101,6 +105,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+      - name: Install numeric and collation locale fixtures
+        if: runner.os == 'Linux'
+        shell: bash
+        run: sudo locale-gen de_DE.UTF-8 en_US.UTF-8
       - name: Build instrumented exact patched Lua C sources
         shell: bash
         run: |
@@ -117,6 +125,6 @@ jobs:
         shell: bash
         run: |
           prefix="$GITHUB_WORKSPACE/.pp005-asan-deps/OrcaSlicer_dep/usr/local"
-          cmake -S scripts/planepath/lua-runtime-tests -B .pp005-asan-runtime -DPLANEPATH_LUA_PREFIX="$prefix" -DCMAKE_BUILD_TYPE=Release -DPLANEPATH_SANITIZE=ON
+          cmake -S scripts/planepath/lua-runtime-tests -B .pp005-asan-runtime -DPLANEPATH_LUA_PREFIX="$prefix" -DPLANEPATH_REQUIRE_LOCALE_VARIATION=ON -DCMAKE_BUILD_TYPE=Release -DPLANEPATH_SANITIZE=ON
           cmake --build .pp005-asan-runtime --config Release --parallel 2
           ctest --test-dir .pp005-asan-runtime -C Release --output-on-failure

@@ -8,7 +8,7 @@ endif()
 set(_lua_config_dir "${PLANEPATH_LUA_PREFIX}/lib/cmake/PlanePathLua")
 find_package(PlanePathLua 5.5.1 EXACT CONFIG REQUIRED
     PATHS "${_lua_config_dir}" NO_DEFAULT_PATH)
-if(NOT PlanePathLua_REVISION STREQUAL "5.5.1-pp1")
+if(NOT PlanePathLua_REVISION STREQUAL "5.5.1-pp2")
     message(FATAL_ERROR "Wrong PlanePath Lua source profile: ${PlanePathLua_REVISION}")
 endif()
 get_target_property(_pp_lua_type PlanePathLua::Lua TYPE)

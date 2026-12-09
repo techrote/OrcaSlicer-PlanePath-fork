@@ -264,3 +264,28 @@ TEST_CASE("Live slicer cancellation interrupts generation and clears partial out
     CHECK(cancelled.diagnostic.error == ScriptError::Cancelled);
     CHECK(cancelled.statistics.vm_peak_retained_bytes == 0);
 }
+
+TEST_CASE("Lua pp2 uses bytewise strings and rejects implicit numeric coercions", "[ScriptRuntime][Determinism]")
+{
+    ScriptRuntime runtime;
+    const auto valid=runtime.execute(
+        "function generate(ctx,out) assert('B'<'a' and not('a'<'B')) "
+        "assert('a\\0b'<'a\\0c') assert('left'..'right'=='leftright') "
+        "out:point(0,0) out:point(1.5,0x1.4p1) end",context());
+    REQUIRE(valid.ok());
+    REQUIRE(valid.points.size()==2);
+    CHECK(valid.points.back().x==1.5);
+    CHECK(valid.points.back().y==2.5);
+    const char *coercion=GENERATE(
+        "local s=(1.5)..''",
+        "for i='1.5',2.5,0.5 do local x=i end",
+        "for i=0,'1,5',0.5 do local x=i end",
+        "local n='1.5'+0",
+        "local n='1,5'+0");
+    const auto source=std::string(
+        "function generate(ctx,out) out:point(0,0) out:point(1,1) ")+coercion+" end";
+    const auto rejected=runtime.execute(source,context());
+    CHECK_FALSE(rejected.ok());
+    CHECK(rejected.points.empty());
+    CHECK(rejected.statistics.vm_live_blocks_after_close==0);
+}

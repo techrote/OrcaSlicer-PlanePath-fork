@@ -5,7 +5,7 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 # This is the exact source profile reviewed for PP-005, not a generic system Lua.
-set(PLANEPATH_LUA_REVISION "5.5.1-pp1")
+set(PLANEPATH_LUA_REVISION "5.5.1-pp2")
 # Compile the core and auxiliary API, deliberately no standard libraries or CLI.
 # The host must register only its reviewed sandbox helpers.
 set(_lua_core
@@ -27,7 +27,11 @@ set_target_properties(PlanePathLua PROPERTIES
 
 # Conservative worker-stack limits; instruction/allocator/output budgets belong
 # to the sandbox host and are not replaced by these private compile definitions.
-target_compile_definitions(PlanePathLua PRIVATE LUAI_MAXSTACK=32768 LUAI_MAXCCALLS=100)
+target_compile_definitions(PlanePathLua PRIVATE
+    LUAI_MAXSTACK=32768 LUAI_MAXCCALLS=100
+    # Lua 5.5's supported configuration hooks: never inherit ambient collation
+    # or decimal separators through implicit string/number conversions.
+    l_strcoll=strcmp LUA_NOCVTN2S LUA_NOCVTS2N)
 if(MSVC)
     target_compile_definitions(PlanePathLua PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(PlanePathLua PRIVATE /fp:precise)

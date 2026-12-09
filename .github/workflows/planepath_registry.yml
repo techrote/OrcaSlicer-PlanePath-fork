@@ -52,13 +52,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: false
+      - name: Install numeric and collation locale fixtures
+        run: sudo locale-gen de_DE.UTF-8 en_US.UTF-8
       - name: Build exact pinned Lua C core
         run: |
           cmake -S deps -B .pp-registry-deps -DSLIC3R_CAD=OFF -DPLANEPATH_LUA_ONLY=ON -DPLANEPATH_LUA_SANITIZE=${{ matrix.sanitize }} -DCMAKE_BUILD_TYPE=Release
           cmake --build .pp-registry-deps --target dep_Lua --config Release --parallel 2
       - name: Configure production registry and runtime harness
         run: |
-          cmake -S scripts/planepath/registry-tests -B .pp-registry-tests -DPLANEPATH_LUA_PREFIX="$GITHUB_WORKSPACE/.pp-registry-deps/OrcaSlicer_dep/usr/local" -DPLANEPATH_SANITIZE=${{ matrix.sanitize }} -DCMAKE_BUILD_TYPE=Release
+          cmake -S scripts/planepath/registry-tests -B .pp-registry-tests -DPLANEPATH_REQUIRE_LOCALE_VARIATION=ON -DPLANEPATH_LUA_PREFIX="$GITHUB_WORKSPACE/.pp-registry-deps/OrcaSlicer_dep/usr/local" -DPLANEPATH_SANITIZE=${{ matrix.sanitize }} -DCMAKE_BUILD_TYPE=Release
           cmake --build .pp-registry-tests --config Release --parallel 2
       - name: Run hostile-input and concurrency tests
         shell: bash
