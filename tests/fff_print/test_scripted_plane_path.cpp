@@ -347,6 +347,22 @@ TEST_CASE("Pinned scripts complete ordinary multilayer slicing and G-code export
         const auto &id=package->id;
         CAPTURE(id);
         auto config=solid_config(package->selection());
+        Json context_parameters{
+            {"top_surface",Json::object()},
+            {"bottom_surface",Json::object()},
+            {"internal_solid_infill",Json::object()}};
+        if (id=="org.planepath.seeded-ribbon") {
+            // Exercise authored values and independent role bindings through
+            // the real Print, native project roundtrip and packaged CLI gates.
+            context_parameters["top_surface"]={{"seed",1729},{"amplitude",0.23},
+                                               {"wavelength",7.5},{"layer_shift",0.125}};
+            context_parameters["bottom_surface"]={{"seed",27183},{"amplitude",0.31},
+                                                  {"wavelength",5.5},{"layer_shift",0.25}};
+            context_parameters["internal_solid_infill"]={{"seed",314159},{"amplitude",0.17},
+                                                         {"wavelength",11.0},{"layer_shift",0.0625}};
+        }
+        for (const auto &[prefix,parameters] : context_parameters.items())
+            config.set(prefix+"_script_params",parameters.dump());
         Print print;
         Model model;
         Test::init_print({make_cube(16,12,1.6)},print,model,config,nullptr,false);
@@ -378,6 +394,9 @@ TEST_CASE("Pinned scripts complete ordinary multilayer slicing and G-code export
         CHECK(metrics["extruding_xy_mm"].get<double>()>0);
         CHECK(metrics["travel_xy_mm"].get<double>()>0);
         metrics["pattern"]=id; metrics["selection"]=package->selection();
+        metrics["context_parameters"]=context_parameters;
+        metrics["parameter_fixture"]=id=="org.planepath.seeded-ribbon" ?
+            "Distinct authored top/bottom/internal parameters" : "Package defaults";
         metrics["fill_extrusion_volume_mm3"]=native_volume;
         metrics["layer_count"]=print.objects().front()->layers().size();
         ScopedTemporaryFile temporary_project(".3mf");

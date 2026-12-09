@@ -102,7 +102,7 @@ Three complementary harnesses exercise different contracts:
 
 The normal Orca test targets add production factory, immutable invocation, native clipping, extrusion and full slicing/export coverage. `tests/fff_print/test_scripted_plane_path.cpp` measures all built-ins and two native references across rectangles, holes, concavity, islands and narrow regions, at multiple angles and fill densities. The focused aligned case deliberately exercises `InfillPolylineClipper`. Scripted and native unsmoothed Hilbert geometry is compared while permitting their documented ordering policies to differ.
 
-When `PLANEPATH_EVIDENCE_DIR` is set, the native test writes source-tagged SVGs and JSON tables, plus G-code and native 3MF roundtrip examples from ordinary multi-layer slicing. CI uploads this directory as a separate evidence artifact. A source file or authored test is not proof of a passing execution: use the corresponding workflow logs and artifacts for the exact commit.
+When `PLANEPATH_EVIDENCE_DIR` is set, the native test writes source-tagged SVGs and JSON tables, plus G-code and native 3MF roundtrip examples from ordinary multi-layer slicing. The geometry matrix uses package defaults. The seeded-ribbon multi-layer project instead uses distinct explicit seeds, amplitudes, wavelengths and layer phases for its top, bottom and internal contexts; its JSON report records those objects. This exercises authored settings through export, reload and the packaged executable check. CI uploads this directory as a separate evidence artifact. A source file or authored test is not proof of a passing execution: use the corresponding workflow logs and artifacts for the exact commit.
 
 | Metric | Interpretation and limit |
 | --- | --- |

@@ -1,0 +1,141 @@
+name: PlanePath packaged executable slicing
+
+# A concrete, reviewed target file is added only after the source run has
+# produced both artifacts. Changes to the harness alone never start this job.
+on:
+  push:
+    branches: [renaissance/programmable-interface-001]
+    paths: [scripts/planepath/evaluator/qualification-target.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows-packaged-slicing:
+    if: github.repository == 'techrote/OrcaSlicer-PlanePath-fork'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify exact source run and immutable artifact identities
+        id: source
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const t = JSON.parse(fs.readFileSync('scripts/planepath/evaluator/qualification-target.json', 'utf8'));
+            const repo = {...context.repo};
+            const expectedRepository = repo.owner + '/' + repo.repo;
+            if (t.schema !== 1 || t.repository !== expectedRepository)
+              throw new Error('Qualification target repository/schema mismatch');
+            for (const key of ['source_run_id', 'source_run_attempt', 'portable_artifact_id', 'evidence_artifact_id'])
+              if (!Number.isSafeInteger(t[key]) || t[key] <= 0) throw new Error('Invalid target ' + key);
+            for (const key of ['source_head_sha', 'source_merge_sha', 'source_tree_sha'])
+              if (!/^[0-9a-f]{40}$/.test(t[key])) throw new Error('Incomplete source identity: ' + key);
+            const {data: run} = await github.rest.actions.getWorkflowRun({...repo, run_id: t.source_run_id});
+            if (run.status !== 'completed' || run.conclusion !== 'success' ||
+                run.run_attempt !== t.source_run_attempt || run.head_sha !== t.source_head_sha ||
+                run.event !== 'pull_request' || run.path !== '.github/workflows/planepath_ci.yml' ||
+                run.head_branch !== 'renaissance/programmable-manufacturing-001' ||
+                run.head_repository.full_name !== expectedRepository ||
+                !run.pull_requests.some(pr => pr.number === 29))
+              throw new Error('Target must be the completed successful exact PlanePath PR29 run');
+            const {data: commit} = await github.rest.repos.getCommit({...repo, ref: t.source_merge_sha});
+            if (commit.sha !== t.source_merge_sha || commit.commit.tree.sha !== t.source_tree_sha ||
+                !commit.parents.some(parent => parent.sha === t.source_head_sha))
+              throw new Error('Expected merge source does not contain the exact tested PR head');
+            const checked = [];
+            for (const kind of ['portable', 'evidence']) {
+              const {data: artifact} = await github.rest.actions.getArtifact({...repo, artifact_id: t[kind + '_artifact_id']});
+              if (artifact.expired || artifact.name !== t[kind + '_artifact_name'] ||
+                  artifact.workflow_run.id !== t.source_run_id ||
+                  artifact.workflow_run.head_sha !== t.source_head_sha ||
+                  artifact.digest !== t[kind + '_artifact_digest'] ||
+                  !/^sha256:[0-9a-f]{64}$/.test(artifact.digest))
+                throw new Error('Immutable artifact identity mismatch for ' + kind);
+              checked.push({kind, id: artifact.id, name: artifact.name, digest: artifact.digest, size_in_bytes: artifact.size_in_bytes});
+              core.setOutput(kind + '_id', String(artifact.id));
+            }
+            core.setOutput('run_id', String(t.source_run_id));
+            core.setOutput('source', t.source_merge_sha);
+            fs.writeFileSync('source-custody.json', JSON.stringify({
+              target: t, source_run_url: run.html_url, source_run_conclusion: run.conclusion,
+              merge_commit: commit.sha, merge_tree: commit.commit.tree.sha, artifacts: checked,
+              harness_source_commit: context.sha, harness_run: context.runId
+            }, null, 2) + '\n');
+      - name: Download exact portable evaluator
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.source.outputs.portable_id }}
+          run-id: ${{ steps.source.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: packaged-evaluator
+      - name: Download matching native Windows projects and evidence
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.source.outputs.evidence_id }}
+          run-id: ${{ steps.source.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: native-evidence
+      - name: Verify every packaged file
+        shell: pwsh
+        run: |
+          & ./packaged-evaluator/Verify-Evaluator.ps1
+      - name: Verify project pins and prepare fresh output directories
+        id: prepare
+        run: >-
+          python scripts/planepath/evaluator/qualify-packaged-cli.py prepare
+          --target scripts/planepath/evaluator/qualification-target.json
+          --package packaged-evaluator --evidence native-evidence --output packaged-cli-evidence
+      - name: Slice native projects with the actual packaged launcher
+        id: slice
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $plan = Get-Content packaged-cli-evidence/invocation.json -Raw | ConvertFrom-Json
+          $exits = @()
+          foreach ($case in $plan.cases) {
+            $code = -1
+            try {
+              & $plan.entrypoint --slice 1 --outputdir $case.output $case.project *> $case.log
+              $code = $LASTEXITCODE
+            }
+            catch {
+              $_ | Out-String | Add-Content -LiteralPath $case.log
+            }
+            $exits += [pscustomobject]@{
+              pattern = $case.pattern
+              exit_code = $code
+              argv = @($plan.entrypoint, '--slice', '1', '--outputdir', $case.output, $case.project)
+            }
+          }
+          ConvertTo-Json -Depth 10 -InputObject $exits | Set-Content packaged-cli-evidence/cli-exits.json -Encoding utf8
+          Copy-Item source-custody.json packaged-cli-evidence/source-custody.json
+          if ($exits.Where({ $_.exit_code -ne 0 }).Count -gt 0) {
+            throw 'At least one packaged CLI slice failed; see retained logs and exit records.'
+          }
+      - name: Validate actual G-code configuration and linear extrusion
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        run: python scripts/planepath/evaluator/qualify-packaged-cli.py collect --output packaged-cli-evidence
+      - name: Verify the application package remains unchanged
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          & ./packaged-evaluator/Verify-Evaluator.ps1
+      - name: Retain actual executable slicing evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: planepath-packaged-cli-${{ steps.source.outputs.source }}-${{ github.run_id }}
+          path: |
+            packaged-cli-evidence
+            source-custody.json
+          retention-days: 14
+          if-no-files-found: warn

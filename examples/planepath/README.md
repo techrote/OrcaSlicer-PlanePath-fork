@@ -23,6 +23,14 @@ multilayer slicing fixture, the test configuration, and exact package selections
 for top, bottom and internal solid fill. Their model metadata records the source
 commit. They contain package identities and parameters, without embedded Lua.
 
+The 2D geometry matrix uses package defaults. In the multilayer project set,
+`seeded-ribbon-project.3mf` deliberately contains different explicit seeds,
+amplitudes, wavelengths and layer phases for its top, bottom and internal
+contexts. The accompanying G-code metrics record all three parameter objects.
+The other thirteen projects use package defaults. The separate packaged-CLI
+check reopens the Hilbert and authored seeded-ribbon projects and verifies their
+effective configuration in newly exported G-code.
+
 The same run loads each project with Orca's importer, checks that all three
 selections and parameter sets survive, and slices the reloaded project again.
 A successful native evidence artifact therefore contains project files produced
