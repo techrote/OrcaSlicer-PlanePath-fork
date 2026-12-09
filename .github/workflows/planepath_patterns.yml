@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - 'renaissance/programmable-patterns-001'
-      - 'renaissance/programmable-manufacturing-001'
     paths:
       - 'resources/planepath/**'
       - 'scripts/planepath/pattern-tests/**'
@@ -76,10 +75,17 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          $planepath_lua_config = Join-Path $env:GITHUB_WORKSPACE '.pp-pattern-deps/OrcaSlicer_dep/usr/local/lib/cmake/PlanePathLua/PlanePathLuaConfig.cmake'
+          $planepath_lua_revision = 'not-installed'
+          if (Test-Path -LiteralPath $planepath_lua_config) {
+            $planepath_lua_match = [regex]::Match((Get-Content -Raw -LiteralPath $planepath_lua_config), 'set\(PlanePathLua_REVISION\s+"([^"]+)"\)')
+            if (-not $planepath_lua_match.Success) { throw 'Installed Lua profile identity is missing.' }
+            $planepath_lua_revision = $planepath_lua_match.Groups[1].Value
+          }
           $record = @{
             source_commit = (git rev-parse HEAD)
             source_tree = (git rev-parse 'HEAD^{tree}')
-            lua_revision = '5.5.1-pp1'
+            lua_revision = $planepath_lua_revision
             runner_os = $env:RUNNER_OS
             sanitizers = '${{ matrix.sanitize }}'
           }

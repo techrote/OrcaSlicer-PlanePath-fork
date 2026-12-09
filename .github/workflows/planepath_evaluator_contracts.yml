@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - 'renaissance/programmable-*'
+      - '!renaissance/programmable-manufacturing-001'
       - 'test-build/programmable-*'
     paths:
       - 'scripts/planepath/evaluator/**'
       - 'scripts/planepath/package-evaluator.py'
+      - 'scripts/planepath/refresh-lua-cache.py'
       - 'scripts/planepath/create-example-projects.py'
       - 'examples/planepath/**'
       - '.github/workflows/planepath_evaluator_contracts.yml'
@@ -16,6 +18,7 @@ on:
     paths:
       - 'scripts/planepath/evaluator/**'
       - 'scripts/planepath/package-evaluator.py'
+      - 'scripts/planepath/refresh-lua-cache.py'
       - 'scripts/planepath/create-example-projects.py'
       - 'examples/planepath/**'
       - '.github/workflows/planepath_evaluator_contracts.yml'

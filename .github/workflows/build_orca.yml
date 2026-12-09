@@ -59,8 +59,9 @@ jobs:
           useLocalCache: true         # <--= Use the local cache (default is 'false').
           useCloudCache: true
 
-      # Compiler cache. Pushes save it, so main keeps it warm; pull requests
-      # restore it and discard what they compiled. Objects are keyed on the
+      # Compiler cache. Pushes save it, so main keeps it warm. The same-repo
+      # PlanePath qualification PR also saves only into its own merge-ref scope;
+      # other pull requests restore and discard their work. Objects are keyed on the
       # preprocessed source, the compiler and the flags, so a leg only ever
       # hits its own entries. A failed install costs the caching, not the build.
       - name: Name the compiler cache leg
@@ -508,7 +509,7 @@ jobs:
         env:
           PLANEPATH_ARCH: ${{ inputs.arch }}
         run: |
-          python scripts/planepath/package-evaluator.py --source . --package "$env:BUILD_DIR/OrcaSlicer" --expected-source "${{ github.sha }}"
+          python scripts/planepath/package-evaluator.py --source . --package "$env:BUILD_DIR/OrcaSlicer" --expected-source "${{ github.sha }}" --lua-prefix "${{ inputs.cache-path }}/usr/local"
           & "$env:BUILD_DIR/OrcaSlicer/Verify-Evaluator.ps1"
           if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -517,15 +518,15 @@ jobs:
         shell: pwsh
         timeout-minutes: 2
         run: |
-          $profile = Join-Path "$env:BUILD_DIR/OrcaSlicer" "userdata"
-          if (Test-Path -LiteralPath $profile) { throw "Evaluator smoke test requires a fresh profile directory." }
+          $planePathSmokeProfile = Join-Path "$env:BUILD_DIR/OrcaSlicer" "userdata"
+          if (Test-Path -LiteralPath $planePathSmokeProfile) { throw "Evaluator smoke test requires a fresh profile directory." }
           try {
             & "$env:BUILD_DIR/OrcaSlicer/000-PlanePath.bat" --help
             if ($LASTEXITCODE -ne 0) { throw "The actual evaluator rejected its launcher arguments: $LASTEXITCODE" }
           }
           finally {
             # Only the fresh, isolated smoke-test profile can exist here.
-            if (Test-Path -LiteralPath $profile) { Remove-Item -LiteralPath $profile -Recurse -Force }
+            if (Test-Path -LiteralPath $planePathSmokeProfile) { Remove-Item -LiteralPath $planePathSmokeProfile -Recurse -Force }
           }
           & "$env:BUILD_DIR/OrcaSlicer/Verify-Evaluator.ps1"
 
@@ -799,7 +800,7 @@ jobs:
       # finish does not, since the directory may be a truncated copy.
       - name: Save compiler cache
         id: ccache_save
-        if: ${{ always() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
+        if: ${{ always() && steps.ccache_restore.outcome == 'success' && (github.event_name != 'pull_request' || (github.repository == 'techrote/OrcaSlicer-PlanePath-fork' && github.event.pull_request.number == 29 && github.event.pull_request.head.repo.full_name == github.repository)) }}
         uses: actions/cache/save@v6
         with:
           path: ${{ github.workspace }}/.ccache

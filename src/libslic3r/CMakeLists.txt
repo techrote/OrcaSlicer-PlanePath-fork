@@ -173,6 +173,8 @@ set(lisbslic3r_sources
     Fill/FillLine.hpp
     Fill/FillPlanePath.cpp
     Fill/FillPlanePath.hpp
+    Script/OrderedPathClipper.hpp
+    Script/OrderedPathClipper.cpp
     Script/PatternRegistry.hpp
     Script/PatternRegistry.cpp
     Fill/FillRectilinear.cpp

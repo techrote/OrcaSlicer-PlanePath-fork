@@ -79,6 +79,8 @@ public:
     const FillPatternTraits &traits() const;
     bool no_sort() const override;
     bool is_self_crossing() override;
+    bool uses_bounded_clipping() const;
+    Polylines clip_scripted_paths(const Polylines &sources, const ExPolygon &region) const;
     Polylines fill_surface(const Surface *surface, const FillParams &params) override;
     ThickPolylines fill_surface_arachne(const Surface *, const FillParams &) override;
 

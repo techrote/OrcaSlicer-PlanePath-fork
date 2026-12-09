@@ -13,7 +13,7 @@ runtime and then uses Orca's geometry, clipping and extrusion pipeline.
 The dependency superbuild obtains exact PUC Lua **5.5.1**, SHA-256
 `1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce`,
 applies the upstream GC fix `0b29f408433e92953cc72b1d3e06c7ac8139e439`,
-and exports static `PlanePathLua::Lua` with profile `5.5.1-pp1`. Orca's main
+and exports static `PlanePathLua::Lua` with profile `5.5.1-pp2`. Orca's main
 CMake build uses only that package under the explicitly configured dependency
 prefix; no `FindLua`, system fallback, runtime download, interpreter executable
 or Lua DLL is required. The complete MIT notice and patch provenance are
@@ -27,7 +27,7 @@ text-only, with no embedded NUL and no binary signature. The script may define
 `function generate(ctx, out)` and use the following allowlist:
 
 - Lua syntax: local variables, closures, deterministic numeric loops, literal
-  arrays/maps and ordinary language operators;
+  arrays/maps and ordinary language operators, with strict typed arithmetic;
 - global functions: `type`, `assert`, `error`;
 - `math`: `abs`, `floor`, `ceil`, `sqrt`, `sin`, `cos`,
   `min`, `max`, numeric `pi`;
@@ -49,6 +49,12 @@ are **fill-aligned local grid coordinates**. Physical metadata does not change
 that coordinate frame; scripts must not treat a point as printer-space XY.
 The adapter supplies the physical values for the effective fill invocation.
 The seed is input data, not permission to read an ambient random generator.
+String ordering is bytewise, including embedded NUL segments. String-to-string
+concatenation is supported, but implicit number-to-string and string-to-number
+conversions are rejected, so locale-specific decimal marks cannot alter a
+script's branch or loop. Numeric literals use Lua's dot syntax, including
+hexadecimal floating-point literals. This language policy is part of dependency
+profile `5.5.1-pp2`; no production code changes the host process or thread locale.
 
 The trusted C++ caller may supply `ScriptContext::output_bounds`, an explicit
 finite envelope used only for output validation. Lua cannot read or replace
@@ -152,6 +158,11 @@ checked to stop at the terminal budget and discard previously emitted points.
 The standalone `scripts/planepath/registry-tests` harness additionally compiles
 the production registry, resolves every embedded default, invokes the same
 runtime, checks repeated raw path bytes on that build, and exercises package
-identity, persistence rollback and concurrent immutable snapshots. Exact commit
+identity, persistence rollback and concurrent immutable snapshots. The separate
+locale-policy process varies actual per-thread numeric/collation locales,
+checks unchanged path bytes, requires coercion failures to discard all points,
+and runs independent workers under different locales. Qualification enables
+`PLANEPATH_REQUIRE_LOCALE_VARIATION` so missing locale fixtures cannot silently
+stand in for locale-independence evidence. Exact commit
 and run evidence are required for platform, sanitizer and packaged-artifact
 qualification; passing a geometry test alone does not qualify a printed part.

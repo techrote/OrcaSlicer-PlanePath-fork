@@ -42,6 +42,14 @@ Frame &frame(lua_State *L) noexcept
     return **static_cast<Frame **>(lua_getextraspace(L));
 }
 
+// Keep the noexcept host callback in a distinct frame. With MSVC 19.52
+// /O2 /EHsc, inlining this helper into instruction_hook made Lua's C longjmp
+// enter _CxxFrameHandler4 termination handling instead of its protected call.
+// This helper returns before any lua_error is raised. Do not inline it into
+// Lua callbacks; retain normal C++ exception handling for host allocations.
+#if defined(_MSC_VER)
+__declspec(noinline)
+#endif
 bool stopped(Frame &f) noexcept
 {
     if (f.terminal != ScriptError::None)

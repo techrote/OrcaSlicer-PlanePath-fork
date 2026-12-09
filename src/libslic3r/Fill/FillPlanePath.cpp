@@ -6,9 +6,11 @@
 #include "FillPlanePath.hpp"
 #include "FillPatternTraits.hpp"
 #include "../Script/PatternRegistry.hpp"
+#include "../Script/OrderedPathClipper.hpp"
 #include "../PrintBase.hpp"
 #include "../Exception.hpp"
 #include <limits>
+#include <clipper2/clipper.core.h>
 
 namespace Slic3r {
 
@@ -137,7 +139,10 @@ void FillPlanePath::_fill_surface_single(
     multiline_fill(polylines, params, spacing);
 
     if (polyline.size() >= 2) {
-        polylines = intersection_pl(std::move(polylines), expolygon);
+        const auto *scripted = dynamic_cast<const FillScriptedPlanePath *>(this);
+        const bool bounded_script = scripted && scripted->uses_bounded_clipping();
+        polylines = bounded_script ? scripted->clip_scripted_paths(polylines, expolygon) :
+                                     intersection_pl(std::move(polylines), expolygon);
         if (polylines.empty() && this->reject_empty_fill())
             throw SlicingError("Scripted PlanePath produced no printable paths inside the fill boundary");
         if (!polylines.empty()) {
@@ -145,7 +150,9 @@ void FillPlanePath::_fill_surface_single(
             if (this->preserve_source_order()) {
                 // Preserve the script's directed traversal after polygon clipping,
                 // even at reduced top/bottom density. No manufactured join across voids.
-                restore_source_path_order(polyline, polylines);
+                // Bounded scripted clipping retains segment occurrence order
+                // directly; it needs no nearest-source restoration.
+                if (!bounded_script) restore_source_path_order(polyline, polylines);
                 chained = std::move(polylines);
             } else if (params.dont_connect() || params.density > 0.5) {
                 // ORCA: special flag for flow rate calibration. The chords chained ahead of the
@@ -222,6 +229,29 @@ const FillPatternTraits &FillScriptedPlanePath::traits() const
 
 bool FillScriptedPlanePath::no_sort() const { return traits().collection_no_sort; }
 bool FillScriptedPlanePath::is_self_crossing() { return traits().self_crossing; }
+
+bool FillScriptedPlanePath::uses_bounded_clipping() const
+{
+    (void)traits();
+    // Imported packages cannot opt out of host work limits by requesting native
+    // chaining. The trusted optimizable Hilbert reference retains bulk parity.
+    return !m_invocation->package->builtin || m_invocation->package->preserve_source_order;
+}
+
+Polylines FillScriptedPlanePath::clip_scripted_paths(const Polylines &sources,
+                                                   const ExPolygon &region) const
+{
+    (void)traits();
+    try {
+        return PlanePath::clip_ordered_script_paths(sources, region, [this] {
+            if (m_print && m_print->canceled()) throw CanceledException();
+        });
+    } catch (const CanceledException &) {
+        throw;
+    } catch (const SlicingError &error) {
+        throw SlicingError("PlanePath " + m_invocation->package->selection() + ": " + error.what());
+    }
+}
 Polylines FillScriptedPlanePath::fill_surface(const Surface *surface, const FillParams &params)
 {
     (void)traits();
@@ -292,8 +322,8 @@ void FillScriptedPlanePath::generate(coord_t min_x, coord_t min_y, coord_t max_x
 
     // Validate all scaled points before any emission. Rounding matches the native
     // output, while the strict bound avoids conversion overflow on MSVC as well.
-    const long double low = static_cast<long double>(std::numeric_limits<coord_t>::lowest());
-    const long double high = static_cast<long double>(std::numeric_limits<coord_t>::max());
+    const long double low = static_cast<long double>(Clipper2Lib::MIN_COORD);
+    const long double high = static_cast<long double>(Clipper2Lib::MAX_COORD);
     Point previous;
     bool have_previous = false;
     std::size_t usable = 0;
@@ -305,7 +335,7 @@ void FillScriptedPlanePath::generate(coord_t min_x, coord_t min_y, coord_t max_x
         if (!std::isfinite(x) || !std::isfinite(y) ||
             static_cast<long double>(x) <= low || static_cast<long double>(x) >= high ||
             static_cast<long double>(y) <= low || static_cast<long double>(y) >= high)
-            throw SlicingError("Scripted PlanePath coordinate exceeds Orca's scaled range");
+            throw SlicingError("Scripted PlanePath coordinate exceeds the clipping engine's scaled range");
         const Point snapped = output.scaled(Vec2d(point.x, point.y));
         if (!have_previous || snapped != previous) { ++usable; previous = snapped; have_previous = true; }
     }

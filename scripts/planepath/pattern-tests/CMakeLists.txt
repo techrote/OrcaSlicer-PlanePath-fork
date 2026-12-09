@@ -9,7 +9,7 @@ if(NOT DEFINED PLANEPATH_LUA_PREFIX)
 endif()
 find_package(PlanePathLua 5.5.1 EXACT CONFIG REQUIRED
     PATHS "${PLANEPATH_LUA_PREFIX}/lib/cmake/PlanePathLua" NO_DEFAULT_PATH)
-if(NOT PlanePathLua_REVISION STREQUAL "5.5.1-pp1")
+if(NOT PlanePathLua_REVISION STREQUAL "5.5.1-pp2")
     message(FATAL_ERROR "Unexpected Lua dependency profile")
 endif()
 get_target_property(_kind PlanePathLua::Lua TYPE)

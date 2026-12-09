@@ -32,6 +32,7 @@ add_executable(${_TEST_NAME}_tests
     test_fill_pattern_traits.cpp
     test_script_runtime.cpp
     test_script_patterns.cpp
+    test_scripted_path_clipping.cpp
     test_pattern_package_persistence.cpp
     test_geometry.cpp
     test_multimaterial_segmentation.cpp

@@ -72,6 +72,8 @@ double region_area(const ExPolygons &regions)
     return result;
 }
 
+void collect_paths(const ExtrusionEntity &entity, std::vector<const ExtrusionPath *> &paths);
+
 Json measure(const ExtrusionEntityCollection &extrusions, const Fixture &fixture)
 {
     const Polylines paths = extrusions.as_polylines();
@@ -96,6 +98,26 @@ Json measure(const ExtrusionEntityCollection &extrusions, const Fixture &fixture
     double outside_length = 0.;
     for (const auto &path : outside) outside_length += unscale<double>(path.length());
     CHECK(outside_length < 0.0001);
+    std::vector<const ExtrusionPath *> flow_paths;
+    collect_paths(extrusions,flow_paths);
+    REQUIRE_FALSE(flow_paths.empty());
+    double minimum_width=std::numeric_limits<double>::infinity(),maximum_width=0.;
+    double minimum_mm3_per_mm=std::numeric_limits<double>::infinity(),maximum_mm3_per_mm=0.;
+    for (const auto *path : flow_paths) {
+        REQUIRE(std::isfinite(path->width));
+        REQUIRE(path->width>0.);
+        REQUIRE(std::isfinite(path->height));
+        REQUIRE(path->height>0.);
+        REQUIRE(std::isfinite(path->mm3_per_mm));
+        REQUIRE(path->mm3_per_mm>0.);
+        minimum_width=std::min(minimum_width,double(path->width));
+        maximum_width=std::max(maximum_width,double(path->width));
+        minimum_mm3_per_mm=std::min(minimum_mm3_per_mm,path->mm3_per_mm);
+        maximum_mm3_per_mm=std::max(maximum_mm3_per_mm,path->mm3_per_mm);
+    }
+    const double volume=extrusions.total_volume();
+    REQUIRE(std::isfinite(volume));
+    REQUIRE(volume>0.);
     const auto swept = extrusions.polygons_covered_by_width();
     const double covered = region_area(intersection_ex(swept,fixture.regions));
     const double area = region_area(fixture.regions);
@@ -104,7 +126,9 @@ Json measure(const ExtrusionEntityCollection &extrusions, const Fixture &fixture
     CHECK(covered > 0);
     return {{"fragments",paths.size()},{"points",points},{"path_length_mm",length},
             {"ordered_fragment_travel_mm",travel},{"longest_contiguous_fraction",longest/length},
-            {"extrusion_volume_mm3",extrusions.total_volume()},{"coverage_fraction",covered/area},
+            {"extrusion_volume_mm3",volume},{"coverage_fraction",covered/area},
+            {"actual_line_width_mm_range",{minimum_width,maximum_width}},
+            {"actual_mm3_per_mm_range",{minimum_mm3_per_mm,maximum_mm3_per_mm}},
             {"region_area_mm2",unscale<double>(unscale<double>(area))},
             {"outside_centerline_mm",outside_length},{"geometrically_valid",outside_length<0.0001}};
 }
@@ -215,7 +239,7 @@ TEST_CASE("Programmable surfaces retain boundaries and measured extrusion geomet
     Json rows=Json::array();
     std::vector<std::shared_ptr<const PatternDescriptor>> patterns;
     for (const auto &package : snapshot->patterns()) if (package->builtin) patterns.push_back(package);
-    REQUIRE(patterns.size() >= 3);
+    REQUIRE(patterns.size() == 14);
     // Two native references go through the identical extrusion/measurement path.
     for (std::size_t pattern_index=0; pattern_index<patterns.size()+2; ++pattern_index) {
         const auto package=pattern_index<patterns.size() ? patterns[pattern_index] : nullptr;
@@ -260,7 +284,7 @@ TEST_CASE("Programmable surfaces retain boundaries and measured extrusion geomet
                     auto row=measure(extrusion,fixture);
                     row["pattern"]=id; row["selection"]=package ? package->selection() : id;
                     row["fixture"]=fixture.name; row["requested_angle_radians"]=angle;
-                    row["density"]=density; row["line_width_mm"]=0.45; row["layer_height_mm"]=0.2;
+                    row["density"]=density; row["requested_line_width_mm"]=0.45; row["layer_height_mm"]=0.2;
                     rows.push_back(row);
                     if (!output_dir.empty() && angle==0. && density==1.) {
                         const std::string name=id+"-"+fixture.name+".svg";
@@ -301,6 +325,9 @@ TEST_CASE("Programmable surfaces retain boundaries and measured extrusion geomet
     if (!output_dir.empty()) {
         const Json report{{"schema",1},{"source_commit",source_commit()},
             {"method","Native FillPlanePath clipping, normal extrusion entities, width-swept polygon coverage"},
+            {"geometry_checks",{"finite nonzero segments","no adjacent duplicate points",
+                                "positive finite native flow","centerlines inside source region"}},
+            {"case_count",rows.size()},
             {"travel_definition","Straight XY distance between ordered clipped fragments; G-code routing is measured separately"},
             {"physical_manufacturing_acceptance",false},{"rows",rows}};
         std::ofstream file(output_dir/"geometry-metrics.json");
@@ -315,14 +342,17 @@ TEST_CASE("Pinned scripts complete ordinary multilayer slicing and G-code export
     const auto snapshot=PatternRegistry::instance().snapshot();
     const auto output_dir=evidence_directory();
     Json report=Json::array();
-    for (const auto *id : {"org.planepath.hilbert","org.planepath.peano","org.planepath.long-axis-raster"}) {
+    for (const auto &package : snapshot->patterns()) {
+        if (!package->builtin) continue;
+        const auto &id=package->id;
         CAPTURE(id);
-        const auto package=snapshot->find(id);
-        REQUIRE(package);
         auto config=solid_config(package->selection());
         Print print;
         Model model;
         Test::init_print({make_cube(16,12,1.6)},print,model,config,nullptr,false);
+        const auto validation=print.validate();
+        INFO(validation.string);
+        REQUIRE(validation.string.empty());
         REQUIRE_NOTHROW(print.process());
         REQUIRE(print.planepath_snapshot());
         std::map<ExtrusionRole,std::size_t> roles;
@@ -461,7 +491,7 @@ TEST_CASE("Scripted coordinate overflow is rejected before any native point emis
     manifest["id"]="org.planepath.test.scaled-overflow";
     manifest["domain"]="rectangle";
     const auto package=registry.install(manifest.dump(),
-        "function generate(ctx,out) out:point(0,0) out:point(9223372.036854776,1) end");
+        "function generate(ctx,out) out:point(0,0) out:point(2305843.009213694,1) end");
     class Probe final : public FillScriptedPlanePath {
     public:
         void generate_for_test(InfillPolylineOutput &output) {
@@ -475,8 +505,10 @@ TEST_CASE("Scripted coordinate overflow is rejected before any native point emis
         }
     } probe;
     probe.configure(registry.snapshot()->resolve(package->selection(),"{}"));
-    // This exact double multiplication rounds to 2^63. It must not reach
-    // InfillPolylineOutput::scaled(), whose subsequent integer cast would overflow.
+    // This exact double multiplication rounds to 2^61. It is representable
+    // as coord_t, but exceeds the vendored Clipper2 MAX_COORD (2^61-1).
+    // Extended-precision multiplication can fall below that bound, which is
+    // why validation must use the native output's exact double expression.
     InfillPolylineOutput output(1e12);
     std::string diagnostic;
     try { probe.generate_for_test(output); }

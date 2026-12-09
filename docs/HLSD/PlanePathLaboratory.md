@@ -17,7 +17,7 @@ The implementation is an experimental geometry and authoring facility. A generat
 | Extrusion | Normal Orca flow assigns width, height and volume. Package ordering controls survive in extrusion collections and path reversibility. |
 | Planning | Orca performs travel planning and emits G-code. The native Preview displays this result. |
 
-Lua receives the requested fill-aligned bounding rectangle, not the polygon topology. Bounds-adaptive patterns can select a long-stroke direction or modulate spacing across that rectangle. Actual contours, holes and islands are handled by the native clipping stage. A continuous source path can become many printable fragments; the adapter does not invent extrusion connections across voids.
+Lua receives the requested fill-aligned bounding rectangle, not the polygon topology. Bounds-adaptive patterns can select a long-stroke direction or modulate spacing across that rectangle. Actual contours, holes and islands are handled by the native clipping stage. A continuous source path can become many printable fragments; the adapter does not invent extrusion connections across voids. Ordered built-ins and all imported packages use bounded clipping of directed source segments. This retains repeated visits and avoids a potentially quadratic nearest-source restoration. An imported package cannot evade these host limits by requesting optimizable ordering. The trusted optimizable Hilbert reference and native patterns retain their bulk clipping path.
 
 Scripted sparse infill is not part of this interface. The existing sparse anchor path rejects the scripted sentinel. A lower-level aligned-output regression exercises the concrete clipper without enabling sparse scripts in process settings.
 
@@ -61,7 +61,7 @@ The output-domain policies are `rectangle`, `power2_square` and `power3_square`.
 
 ## Runtime isolation and failure behavior
 
-Each invocation owns its VM, allocator, output buffer and accounting. Exposed functions are the small explicit arithmetic/type/assertion set in `ScriptRuntime.cpp`; the runtime does not open standard Lua libraries. Scripts have no filesystem, network, process, clock, module loader, ambient random generator or slicer object access. The context and output interfaces are sealed proxies.
+Each invocation owns its VM, allocator, output buffer and accounting. Exposed functions are the small explicit arithmetic/type/assertion set in `ScriptRuntime.cpp`; the runtime does not open standard Lua libraries. Scripts have no filesystem, network, process, clock, module loader, ambient random generator or slicer object access. The context and output interfaces are sealed proxies. Private Lua profile `5.5.1-pp2` uses bytewise string ordering and rejects implicit number/string coercions, avoiding ambient-locale behavior without changing the process locale.
 
 | Default ceiling | Value |
 | --- | ---: |
@@ -71,10 +71,12 @@ Each invocation owns its VM, allocator, output buffer and accounting. Exposed fu
 | Emitted points | 100,000 |
 | Lua instruction budget | 4,000,000 |
 | Charged native binding work | 300,000 units |
-| Maximum instruction hook interval | 128 instructions |
+| Default instruction hook interval | 128 instructions |
 | Diagnostic payload | 255 bytes |
 
 Budget failures, invalid source, unknown pins, malformed parameters, nonfinite coordinates and out-of-domain output terminate the invocation. Failed runtime calls return no partial path. The adapter validates all scaled coordinates before transferring points and rejects an output that collapses to fewer than two usable native points. A nonempty generated path that clips completely outside its fill boundary is rejected explicitly. There is no native-pattern fallback for a failed script.
+
+Post-generation clipping has separate defaults of 100,000 source points, 8,192 boundary vertices, 33,554,432 source-segment/boundary-edge pairs, 200,000 result points and 100,000 result fragments. It polls cancellation around each bounded native call and during host loops. Its current explicit unsupported case is positive-length source/boundary collinearity: independent native segment clipping can otherwise silently drop a boundary run whose inclusion depends on neighboring segments. Point contacts remain supported. This restriction is an implementation limitation, not a statement that such geometry is unprintable.
 
 Cancellation is cooperative through the trusted host callback and atomic cancellation input. It is polled at instruction hooks, charged native operations and execution boundaries. These bounds do not constitute hard operating-system preemption of arbitrary native code; the host exposes only bounded bindings.
 
@@ -117,6 +119,6 @@ Regression diagnostics retain the source commit and package pin. Parameter diffe
 
 The Windows evaluator packager records the actual source commit and tree, build workflow and SHA-256 of each delivered file. It rejects dirty relevant source inputs, existing user data, linked/reparse-point payloads and invalid package paths. The verifier rejects altered, absent and unexpected packaged files while permitting the isolated writable user-data directory.
 
-`000-PlanePath.bat` verifies the payload, prepares its separate user-data directory and starts the packaged application with the supported data-directory option. The Windows build smoke-checks the actual launcher against the built application's CLI. The evaluator includes the pattern corpus, example geometry, authoring instructions and Lua notices. Native sliced project/G-code evidence is delivered by the matching test artifact.
+`Verify-Evaluator.ps1` verifies the payload. `000-PlanePath.bat` prepares its separate user-data directory and starts the packaged application with the supported data-directory option. The Windows build smoke-checks the actual launcher against the built application's CLI. The evaluator includes the pattern corpus, example geometry, authoring instructions and Lua notices. Native sliced project/G-code evidence is delivered by the matching test artifact.
 
 The supplied manifest establishes integrity relative to that manifest. It is not a signature from the upstream OrcaSlicer project, a proof of an uncompromised build service or manufacturing certification. Qualification remains tied to the recorded source and executed tests.

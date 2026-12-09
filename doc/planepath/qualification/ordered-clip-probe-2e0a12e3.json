@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "helper_commit": "2e0a12e39463d2e860a3eb6d6eeff154b7f129f6",
+  "helper_git_blob": "b8f214e75df4f853a27ca5861392b1a15118189f",
+  "helper_sha256": "a15bc93717ecd4a9e9366c3228523d7b6dc105eb2b15c662120d59897e605d30",
+  "engine_sha256": "6205430ced0a7b78ebade99e3d1f26245314a5d3a810c4f69bc7fce4c4d1c444",
+  "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+  "compiler_flags": "-std=c++17 -O1",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "method": "Actual helper source plus vendored Clipper2 engine/TBB; storage-only Point/Polyline adapters and a wrapper matching production intersection_pl. This is not full libslic3r/FFF qualification.",
+  "focused_checks": {
+    "focused_checks": 52,
+    "status": "pass"
+  },
+  "benchmarks": [
+    {
+      "source_points": 4096,
+      "boundary_vertices": 4,
+      "pair_work": 16380,
+      "native_calls": 4095,
+      "output_points": 4096,
+      "output_fragments": 1,
+      "cancellation_polls": 8303,
+      "elapsed_ms": 5.03004
+    },
+    {
+      "source_points": 4096,
+      "boundary_vertices": 256,
+      "pair_work": 1048320,
+      "native_calls": 4095,
+      "output_points": 3676,
+      "output_fragments": 25,
+      "cancellation_polls": 12332,
+      "elapsed_ms": 77.6916
+    },
+    {
+      "source_points": 65536,
+      "boundary_vertices": 4,
+      "pair_work": 262140,
+      "native_calls": 65535,
+      "output_points": 65536,
+      "output_fragments": 1,
+      "cancellation_polls": 132863,
+      "elapsed_ms": 103.116
+    },
+    {
+      "source_points": 65536,
+      "boundary_vertices": 256,
+      "pair_work": 16776960,
+      "native_calls": 65535,
+      "output_points": 58306,
+      "output_fragments": 103,
+      "cancellation_polls": 197318,
+      "elapsed_ms": 1496.36
+    }
+  ],
+  "sanitizers": {
+    "asan": "passed with detect_leaks=0",
+    "ubsan": "passed with halt_on_error=1",
+    "lsan": "not run: LeakSanitizer rejects the traced execution environment"
+  },
+  "physical_manufacturing_acceptance": false,
+  "quota_sized_adversarial_case": {
+    "quota_sized_hole_case": "pass",
+    "source_points": 100000,
+    "source_segments": 99999,
+    "boundary_vertices": 36,
+    "pair_work": 3599964,
+    "native_calls": 11112,
+    "output_points_before_rejection": 200000,
+    "output_fragments_before_rejection": 100000,
+    "caller_output_preserved": true,
+    "elapsed_ms": 120.297,
+    "diagnostic": "Ordered PlanePath clipping: output point limit exceeded"
+  },
+  "quota_sized_adversarial_case_sanitized": {
+    "quota_sized_hole_case": "pass",
+    "source_points": 100000,
+    "source_segments": 99999,
+    "boundary_vertices": 36,
+    "pair_work": 3599964,
+    "native_calls": 11112,
+    "output_points_before_rejection": 200000,
+    "output_fragments_before_rejection": 100000,
+    "caller_output_preserved": true,
+    "elapsed_ms": 1135.48,
+    "diagnostic": "Ordered PlanePath clipping: output point limit exceeded"
+  }
+}

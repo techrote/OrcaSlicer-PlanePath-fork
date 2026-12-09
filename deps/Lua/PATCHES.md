@@ -4,7 +4,7 @@
 - Archive: https://www.lua.org/ftp/lua-5.5.1.tar.gz
 - SHA-256: `1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce`.
 - Licence: MIT (full notice at `LICENSE.lua.txt`).
-- Local profile: `5.5.1-pp1` (not an upstream Lua version).
+- Local profile: `5.5.1-pp2` (not an upstream Lua version).
 
 The source archive is patched with the **two source hunks** from Lua upstream
 commit `0b29f408433e92953cc72b1d3e06c7ac8139e439` (2026-09-16).
@@ -25,3 +25,24 @@ allocator/VM/output/native-work limits, cancellation and adversarial tests.
 The initial dependency smoke test checks the exact pinned API, installation
 and imported static target. Passing it does not accept the sandbox, scripts,
 GUI or a printable geometry adapter.
+
+## Deterministic language policy in pp2
+
+The upstream archive and the two reviewed GC patch hunks are unchanged.
+The private static-library compile profile additionally defines:
+
+- `l_strcoll=strcmp`: use bytewise ordering instead of the process locale's
+  collation. Lua's existing embedded-NUL segment comparison remains in force.
+- `LUA_NOCVTS2N`: reject implicit string-to-number conversions.
+- `LUA_NOCVTN2S`: reject implicit number-to-string conversions.
+
+These are supported source configuration hooks in Lua 5.5.1
+([lvm.c](https://www.lua.org/source/5.5/lvm.c.html) and
+[lvm.h](https://www.lua.org/source/5.5/lvm.h.html)).
+Typed numbers, typed enums, string-to-string concatenation and decimal/hex
+numeric literals keep their intended behavior. No process or thread locale is
+changed by production code. The PUC Lua C ABI and PlanePath point-stream ABI 1
+remain unchanged, but source depending on implicit coercions is deliberately
+rejected. Consumers require the exact pp2 profile and cannot silently reuse a
+pp1 archive. Locale tests exercise actual decimal and collation variations,
+including concurrent independently configured test threads.

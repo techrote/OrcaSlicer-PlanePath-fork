@@ -6,6 +6,12 @@ $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 if ($manifest.schema -ne 1 -or $manifest.source_commit -notmatch '^[0-9a-f]{40}$') {
     throw 'Invalid evaluator manifest.'
 }
+if ($manifest.lua_profile.revision -notmatch '^5\.5\.1-pp[0-9]+$' -or
+    $manifest.lua_profile.static_archive_sha256 -notmatch '^[0-9a-f]{64}$' -or
+    $manifest.lua_profile.recipe_sha256 -notmatch '^[0-9a-f]{64}$' -or
+    $manifest.lua_profile.upstream_archive_sha256 -notmatch '^[0-9a-f]{64}$') {
+    throw 'Invalid or missing PlanePath Lua source identity.'
+}
 $count = 0
 $seen = @{}
 foreach ($entry in $manifest.files) {

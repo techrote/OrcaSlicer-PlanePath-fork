@@ -103,7 +103,9 @@ inline std::string export_and_reload_planepath_project(const std::filesystem::pa
     // the normal slicing/G-code path, rather than only comparing ZIP contents.
     Print print;
     print.apply(restored, restored_config);
-    print.validate();
+    const auto validation = print.validate();
+    INFO(validation.string);
+    REQUIRE(validation.string.empty());
     print.set_status_silent();
     REQUIRE_NOTHROW(print.process());
     const auto gcode = Test::gcode(print);
