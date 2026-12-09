@@ -1,5 +1,6 @@
 // #include "libslic3r/GCodeSender.hpp"
 #include "ConfigManipulation.hpp"
+#include "libslic3r/Script/PatternRegistry.hpp"
 #include "I18N.hpp"
 #include "GUI_App.hpp"
 #include "DeviceCore/DevConfigUtil.h"
@@ -23,6 +24,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #include <wx/msgdlg.h>
 
@@ -844,6 +846,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("sparse_infill_smooth_factor", is_smoothable_infill_pattern(pattern, config->opt_int("fill_multiline")));
     toggle_field("top_surface_pattern", has_top_shell);
     toggle_field("bottom_surface_pattern", has_bottom_shell);
+    // Companion controls retain their values when a native pattern is selected.
+    for (const auto &context : {
+             std::pair<const char *, bool>{"top_surface", has_top_shell},
+             {"bottom_surface", has_bottom_shell},
+             {"internal_solid_infill", have_infill || has_solid_infill}}) {
+        const std::string prefix = context.first;
+        const bool scripted = config->opt_enum<InfillPattern>(prefix + "_pattern") == ipScriptedPlanePath;
+        toggle_line(prefix + "_script_pattern", context.second && scripted);
+        toggle_line(prefix + "_script_params", context.second && scripted);
+    }
     toggle_field("top_surface_density", has_top_shell_layers);
     toggle_field("bottom_surface_density", has_bottom_shell);
     toggle_field("top_layer_direction", has_top_shell);
@@ -857,11 +869,21 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_field("top_surface_expansion_direction", has_top_surface_expansion);
 
     // Orca: Only patterns advertising surface-centering controls expose this UI.
-    auto is_centered_pattern = [](InfillPattern p) {
-        return p != ipScriptedPlanePath && native_fill_pattern_traits(p).surface_center_controls;
+    auto is_centered_pattern = [config](InfillPattern pattern, const std::string &prefix) {
+        if (pattern != ipScriptedPlanePath)
+            return native_fill_pattern_traits(pattern).surface_center_controls;
+        try {
+            const auto selection = config->opt_string(prefix + "_script_pattern");
+            const auto package = PlanePath::PatternRegistry::instance().snapshot()->find(selection);
+            return package && package->selection() == selection && package->traits.surface_center_controls;
+        } catch (const std::exception &) {
+            return false;
+        }
     };
-    bool is_top_centered    = is_centered_pattern(config->option<ConfigOptionEnum<InfillPattern>>("top_surface_pattern")->value);
-    bool is_bottom_centered = is_centered_pattern(config->option<ConfigOptionEnum<InfillPattern>>("bottom_surface_pattern")->value);
+    bool is_top_centered = is_centered_pattern(
+        config->option<ConfigOptionEnum<InfillPattern>>("top_surface_pattern")->value, "top_surface");
+    bool is_bottom_centered = is_centered_pattern(
+        config->option<ConfigOptionEnum<InfillPattern>>("bottom_surface_pattern")->value, "bottom_surface");
     bool has_centered_surface = (has_top_shell && is_top_centered) || (has_bottom_shell && is_bottom_centered);
 
     // Orca: center of surface pattern

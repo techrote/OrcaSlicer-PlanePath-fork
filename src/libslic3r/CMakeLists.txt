@@ -173,6 +173,10 @@ set(lisbslic3r_sources
     Fill/FillLine.hpp
     Fill/FillPlanePath.cpp
     Fill/FillPlanePath.hpp
+    Script/OrderedPathClipper.hpp
+    Script/OrderedPathClipper.cpp
+    Script/PatternRegistry.hpp
+    Script/PatternRegistry.cpp
     Fill/FillRectilinear.cpp
     Fill/FillRectilinear.hpp
     Fill/FillTpmsD.cpp
@@ -578,6 +582,20 @@ add_library(libslic3r STATIC ${lisbslic3r_sources}
     "${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h"
     ${OpenVDBUtils_SOURCES})
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
+# PP-005: one reusable production sandbox implementation; no UI or geometry
+# adapter is exposed before PP-006/007. Lua stays private to this target.
+include("${PROJECT_SOURCE_DIR}/../../cmake/PlanePathPackages.cmake")
+planepath_embed_packages("${CMAKE_CURRENT_BINARY_DIR}/PlanePathBuiltinPackages.hpp" "${PROJECT_SOURCE_DIR}/../..")
+target_include_directories(libslic3r PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
+add_library(planepath_script_runtime STATIC
+    Script/ScriptRuntime.hpp
+    Script/ScriptRuntime.cpp)
+target_include_directories(planepath_script_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(planepath_script_runtime PRIVATE PlanePathLua::Lua)
+target_link_libraries(libslic3r PRIVATE planepath_script_runtime)
+
+
 
 if (SLIC3R_STATIC)
     set(CGAL_Boost_USE_STATIC_LIBS ON CACHE BOOL "" FORCE)
@@ -757,7 +775,9 @@ if (SLIC3R_CAD)
 endif ()
 
 if(WIN32)
-    target_link_libraries(libslic3r PRIVATE Psapi.lib bcrypt.lib)
+    # Static OpenSSL Crypto uses the Windows certificate store API. Keep this
+    # dependency on libslic3r so headless tools and tests link it as well.
+    target_link_libraries(libslic3r PRIVATE Psapi.lib bcrypt.lib Crypt32.lib)
 endif()
 
 if(SLIC3R_PROFILE)

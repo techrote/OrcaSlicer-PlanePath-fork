@@ -13,6 +13,7 @@ on:
       - 'resources/**'
       - 'scripts/planepath/**'
       - '.github/workflows/planepath_ci.yml'
+      - '.github/workflows/planepath_refresh_lua_cache.yml'
       - '.github/workflows/build_check_cache.yml'
       - '.github/workflows/build_deps.yml'
       - '.github/workflows/build_orca.yml'
@@ -20,12 +21,31 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: planepath-ci-${{ github.event.pull_request.number || github.ref }}
+  # Qualification PR29 retains the previous full build while its final candidate
+  # starts. Other pull requests keep the normal superseding-build cancellation.
+  group: planepath-ci-${{ github.event.pull_request.number || github.ref }}${{ github.event.pull_request.number == 29 && format('-{0}', github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: true
 
 jobs:
+  refresh_lua_linux:
+    name: Refresh Linux Lua dependency when the rest of the cache is unchanged
+    uses: ./.github/workflows/planepath_refresh_lua_cache.yml
+    with:
+      os: ubuntu-24.04
+      cache-platform: linux-clang
+      base-cache-key: linux-clang-cache-orcaslicer_deps-build-7641694b785b49fc2f2d243434f5c14e70546da2bbc54dbca66f9a7b7586c435
+
+  refresh_lua_windows:
+    name: Refresh Windows Lua dependency when the rest of the cache is unchanged
+    uses: ./.github/workflows/planepath_refresh_lua_cache.yml
+    with:
+      os: windows-latest
+      cache-platform: windows-x64-clang
+      base-cache-key: windows-x64-clang-cache-orcaslicer_deps-build-090013f015172cd56f08e482c15e1cf3903ed8ffc66694c79f32cb77831cf7ff
+
   build_linux_x86_64:
     name: Build Linux x86_64
+    needs: refresh_lua_linux
     uses: ./.github/workflows/build_check_cache.yml
     with:
       os: ubuntu-24.04
@@ -36,6 +56,7 @@ jobs:
 
   build_windows_x64:
     name: Build Windows x64
+    needs: refresh_lua_windows
     uses: ./.github/workflows/build_check_cache.yml
     with:
       os: windows-latest

@@ -1,0 +1,61 @@
+cmake_minimum_required(VERSION 3.16)
+project(PlanePathRegistryTests LANGUAGES CXX)
+enable_testing()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+get_filename_component(_root "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(Threads REQUIRED)
+include("${_root}/cmake/PlanePathPackages.cmake")
+planepath_embed_packages("${CMAKE_CURRENT_BINARY_DIR}/PlanePathBuiltinPackages.hpp" "${_root}")
+add_library(planepath_registry STATIC "${_root}/src/libslic3r/Script/PatternRegistry.cpp")
+target_include_directories(planepath_registry PUBLIC "${_root}/src" "${_root}/deps_src"
+    PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(planepath_registry PRIVATE OpenSSL::Crypto)
+add_executable(planepath_registry_tests main.cpp)
+target_link_libraries(planepath_registry_tests PRIVATE planepath_registry Threads::Threads)
+
+option(PLANEPATH_SANITIZE "Instrument registry and host tests with ASan/UBSan" OFF)
+if(PLANEPATH_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "The registry sanitizer profile requires GCC/Clang")
+    endif()
+    foreach(target planepath_registry planepath_registry_tests)
+        target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(${target} PUBLIC -fsanitize=address,undefined)
+    endforeach()
+endif()
+
+# The optional exact dependency prefix enables schema-to-runtime tests and the
+# production Catch2 runtime cases, without compiling the unrelated GUI/slicer.
+if(DEFINED PLANEPATH_LUA_PREFIX)
+    add_subdirectory("${_root}/scripts/planepath/lua-runtime-tests" runtime)
+    target_link_libraries(planepath_registry_tests PRIVATE planepath_script_runtime)
+    target_compile_definitions(planepath_registry_tests PRIVATE PLANEPATH_REGISTRY_RUNTIME=1)
+    set(CATCH_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${_root}/tests/catch2" catch2)
+    add_executable(planepath_runtime_catch "${_root}/tests/libslic3r/test_script_runtime.cpp")
+    target_include_directories(planepath_runtime_catch PRIVATE "${_root}/src")
+    target_link_libraries(planepath_runtime_catch PRIVATE planepath_script_runtime Catch2::Catch2WithMain)
+    add_executable(planepath_registry_policy_catch
+        "${_root}/tests/libslic3r/test_pattern_registry_policy.cpp")
+    target_link_libraries(planepath_registry_policy_catch PRIVATE planepath_registry Catch2::Catch2WithMain)
+    if(PLANEPATH_SANITIZE)
+        foreach(target planepath_runtime_catch planepath_registry_policy_catch)
+            target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+        endforeach()
+    endif()
+    add_test(NAME planepath_runtime_catch COMMAND planepath_runtime_catch
+        "[ScriptRuntime]" --order rand --rng-seed 20261208)
+    set_tests_properties(planepath_runtime_catch PROPERTIES TIMEOUT 90 LABELS "ScriptRuntime;Security")
+    add_test(NAME planepath_registry_policy_catch COMMAND planepath_registry_policy_catch
+        "[PatternRegistry]" --order rand --rng-seed 20261208)
+    set_tests_properties(planepath_registry_policy_catch PROPERTIES TIMEOUT 90 LABELS "PatternRegistry;Security")
+endif()
+
+add_test(NAME planepath_registry COMMAND planepath_registry_tests
+    "${CMAKE_CURRENT_BINARY_DIR}/registry-test-files")
+set_tests_properties(planepath_registry PROPERTIES TIMEOUT 90 LABELS "PatternRegistry;Security")

@@ -2,6 +2,7 @@
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
 #include "PresetHints.hpp"
+#include "PlanePathPatternDialog.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/FilamentMixer.hpp"
@@ -2749,6 +2750,57 @@ void TabPrint::build()
         m_presets = &m_preset_bundle->prints;
     load_initial_data();
 
+    // PlanePath keeps the native enum static; each solid context owns a package
+    // selection and canonical JSON. The dialog returns both as one user edit.
+    auto append_script_controls = [this](ConfigOptionsGroupShp group,
+                                         const std::string &prefix, PlanePath::ScriptSurface surface) {
+        const std::string id_key = prefix + "_script_pattern";
+        const std::string params_key = prefix + "_script_params";
+        Option id_option = group->get_option(id_key);
+        id_option.opt.width = 30;
+        Line id_line = group->create_single_option_line(id_option);
+        id_line.append_widget([this, id_key, params_key, surface](wxWindow *parent) {
+            auto *sizer = new wxBoxSizer(wxHORIZONTAL);
+            auto *button = new wxButton(parent, wxID_ANY, _L("Browse / preview"));
+            button->Bind(wxEVT_BUTTON, [this, id_key, params_key, surface](wxCommandEvent &) {
+                try {
+                    PlanePathPatternDialog dialog(this, m_config->opt_string(id_key),
+                                                  m_config->opt_string(params_key), surface);
+                    if (dialog.ShowModal() != wxID_OK) return;
+                    if (m_config->opt_string(id_key) == dialog.selection() &&
+                        m_config->opt_string(params_key) == dialog.parameters())
+                        return;
+                    // Keep the package and its parameter schema in one undo step
+                    // when model or plate overrides dispatch two change handlers.
+                    std::unique_ptr<Plater::SingleSnapshot> snapshot;
+                    if (auto *plater = wxGetApp().plater())
+                        snapshot = std::make_unique<Plater::SingleSnapshot>(plater);
+                    SuppressBackgroundProcessingUpdate suppress_update;
+                    m_config->set_key_value(id_key, new ConfigOptionString(dialog.selection()));
+                    m_config->set_key_value(params_key, new ConfigOptionString(dialog.parameters()));
+                    update_dirty();
+                    // Dispatch through the existing model/plate override handlers as
+                    // well as the global preset handler; neither companion is lost.
+                    on_value_change(id_key, dialog.selection());
+                    on_value_change(params_key, dialog.parameters());
+                    reload_config();
+                } catch (const std::exception &error) {
+                    MessageDialog dialog(this, wxString::FromUTF8(error.what()),
+                                         _L("PlanePath pattern"), wxOK | wxICON_ERROR);
+                    dialog.ShowModal();
+                }
+            });
+            sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL);
+            return sizer;
+        });
+        group->append_line(id_line);
+        Option params_option = group->get_option(params_key);
+        params_option.opt.multiline = true;
+        params_option.opt.full_width = true;
+        params_option.opt.height = 3;
+        group->append_single_option_line(params_option);
+    };
+
     auto page = add_options_page(L("Quality"), "custom-gcode_quality"); // ORCA: icon only visible on placeholders
         auto optgroup = page->new_optgroup(L("Layer height"), L"param_layer_height");
         optgroup->append_single_option_line("layer_height","quality_settings_layer_height");
@@ -2899,6 +2951,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("top_shell_thickness", "strength_settings_top_bottom_shells#shell-thickness");
         optgroup->append_single_option_line("top_surface_density", "strength_settings_top_bottom_shells#surface-density");
         optgroup->append_single_option_line("top_surface_pattern", "strength_settings_top_bottom_shells#surface-pattern");
+        append_script_controls(optgroup, "top_surface", PlanePath::ScriptSurface::Top);
         optgroup->append_single_option_line("top_surface_fill_order", "strength_settings_top_bottom_shells#fill-order");
         optgroup->append_single_option_line("top_layer_direction", "strength_settings_infill#top-bottom-direction");
         optgroup->append_single_option_line("top_surface_expansion", "strength_settings_top_bottom_shells#surface-expansion");
@@ -2908,6 +2961,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("bottom_shell_thickness", "strength_settings_top_bottom_shells#shell-thickness");
         optgroup->append_single_option_line("bottom_surface_density", "strength_settings_top_bottom_shells#surface-density");
         optgroup->append_single_option_line("bottom_surface_pattern", "strength_settings_top_bottom_shells#surface-pattern");
+        append_script_controls(optgroup, "bottom_surface", PlanePath::ScriptSurface::Bottom);
         optgroup->append_single_option_line("bottom_surface_fill_order", "strength_settings_top_bottom_shells#fill-order");
         optgroup->append_single_option_line("bottom_layer_direction", "strength_settings_infill#top-bottom-direction");
         optgroup->append_single_option_line("center_of_surface_pattern", "strength_settings_top_bottom_shells#center-surface-pattern-on");
@@ -2938,6 +2992,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("infill_anchor_max", "strength_settings_infill#anchor");
         optgroup->append_single_option_line("infill_anchor", "strength_settings_infill#anchor");
         optgroup->append_single_option_line("internal_solid_infill_pattern", "strength_settings_infill#internal-solid-infill");
+        append_script_controls(optgroup, "internal_solid_infill", PlanePath::ScriptSurface::InternalSolid);
         optgroup->append_single_option_line("solid_infill_direction", "strength_settings_infill#direction");
         optgroup->append_single_option_line("solid_infill_rotate_template", "strength_settings_infill_rotation_template_metalanguage");
         optgroup->append_single_option_line("gap_fill_target", "strength_settings_infill#apply-gap-fill");
