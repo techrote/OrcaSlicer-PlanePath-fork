@@ -5,10 +5,10 @@
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Script/OrderedPathClipper.hpp"
-#include <clipper2/clipper.core.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -179,7 +179,9 @@ TEST_CASE("Ordered clipping applies the actual vendored Clipper2 coordinate doma
           "[ScriptedPathClipping][Security]")
 {
     OrderedPathClipStatistics statistics;
-    const coord_t excessive=Clipper2Lib::MAX_COORD+1;
+    // Vendored Clipper2 documents MAX_COORD = INT64_MAX >> 2.
+    // Keep its private include dependency out of this consumer test target.
+    const coord_t excessive=(std::numeric_limits<std::int64_t>::max() >> 2)+1;
     const Polylines source{Polyline(Points{{0,0},{excessive,0}})};
     REQUIRE_THROWS_WITH(clip_ordered_script_paths(source,clip_rectangle(),{},{},&statistics),
         Catch::Matchers::ContainsSubstring("native clipping range"));
