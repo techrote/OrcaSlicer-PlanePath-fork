@@ -19,7 +19,7 @@ import sys
 
 
 KEY_FIELDS = ("pattern", "fixture", "requested_angle_radians", "density")
-CONTEXT_FIELDS = ("line_width_mm", "layer_height_mm", "region_area_mm2")
+CONTEXT_FIELDS = ("requested_line_width_mm", "layer_height_mm", "region_area_mm2")
 GEOMETRY_METRICS = ("coverage_fraction", "path_length_mm", "extrusion_volume_mm3")
 FRAGMENT_METRICS = ("fragments", "ordered_fragment_travel_mm")
 METRICS = GEOMETRY_METRICS + FRAGMENT_METRICS + (
@@ -76,9 +76,19 @@ def read_matrix(path: Path) -> tuple[dict, dict]:
     require(isinstance(data.get("rows"), list) and data["rows"],
             f"{path}: missing native measurement rows")
     indexed = {}
+    aliases = {}
     for index, row in enumerate(data["rows"]):
         label = f"{path}: row{index}"
         require(isinstance(row, dict), f"{label}: expected an object")
+        row = dict(row)
+        # The first native schema1 report labelled the requested width simply
+        # line_width_mm. New reports distinguish it from measured flow widths.
+        if "line_width_mm" in row:
+            require("requested_line_width_mm" not in row or
+                    row["requested_line_width_mm"] == row["line_width_mm"],
+                    f"{label}: conflicting requested line-width fields")
+            row["requested_line_width_mm"] = row["line_width_mm"]
+            aliases["line_width_mm"] = "requested_line_width_mm"
         for field in ("pattern", "fixture", "selection"):
             require(isinstance(row.get(field), str) and row[field],
                     f"{label}: missing {field}")
@@ -94,6 +104,13 @@ def read_matrix(path: Path) -> tuple[dict, dict]:
                     f"{label}.{field} must be a positive integer")
         require(type(row.get("geometrically_valid")) is bool,
                 f"{label}: missing centerline-validity result")
+        for field in ("actual_line_width_mm_range", "actual_mm3_per_mm_range"):
+            if field in row:
+                values = row[field]
+                require(isinstance(values, list) and len(values) == 2,
+                        f"{label}.{field} must contain a minimum and maximum")
+                low, high = (finite_number(v, f"{label}.{field}") for v in values)
+                require(0 < low <= high, f"{label}.{field} is not a positive ordered range")
         key = key_of(row)
         require(key not in indexed, f"{path}: duplicate fixture key {key}")
         indexed[key] = row
@@ -104,6 +121,7 @@ def read_matrix(path: Path) -> tuple[dict, dict]:
         "method": data.get("method"),
         "travel_definition": data.get("travel_definition"),
         "row_count": len(indexed),
+        "legacy_field_aliases_applied": aliases,
     }
     return provenance, indexed
 
@@ -133,6 +151,10 @@ def compare(before_path: Path, after_path: Path) -> dict:
             "selection_before": old["selection"],
             "selection_after": new["selection"],
             "selection_changed": old["selection"] != new["selection"],
+            "actual_flow_before": {field: old[field] for field in
+                ("actual_line_width_mm_range", "actual_mm3_per_mm_range") if field in old},
+            "actual_flow_after": {field: new[field] for field in
+                ("actual_line_width_mm_range", "actual_mm3_per_mm_range") if field in new},
             "before": {metric: old[metric] for metric in METRICS},
             "after": {metric: new[metric] for metric in METRICS},
             "delta_after_minus_before": delta,
