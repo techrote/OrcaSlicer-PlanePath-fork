@@ -99,7 +99,13 @@ TEST_CASE("Built-in packages cannot be overwritten by imported source", "[Patter
     REQUIRE_FALSE(packages.empty());
     const auto builtin = packages.front();
     REQUIRE(builtin->builtin);
-    CHECK_THROWS(registry.install_and_save(builtin->canonical_manifest, builtin->source + "\n-- changed\n", directory, true));
+    auto candidate = nlohmann::json::parse(builtin->canonical_manifest);
+    candidate["traits"]["ordering"] = "preserve_source";
+    const auto candidate_manifest = candidate.dump();
+    const auto candidate_source = builtin->source + "\n-- changed\n";
+    // Reach the immutability check, rather than failing the user ordering policy.
+    REQUIRE_NOTHROW(PatternRegistry::parse_package(candidate_manifest, candidate_source));
+    CHECK_THROWS(registry.install_and_save(candidate_manifest, candidate_source, directory, true));
     CHECK(registry.snapshot() == before);
     CHECK(std::filesystem::is_empty(directory));
 }

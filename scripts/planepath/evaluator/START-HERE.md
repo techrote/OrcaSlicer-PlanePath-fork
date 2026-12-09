@@ -23,8 +23,12 @@ must stop slicing with an error; do not treat missing fill as a successful slice
 
 Use **Export source** in the pattern laboratory to copy the selected manifest and
 `main.lua` into an empty directory. Give a derived built-in pattern a new package
-ID, edit the files with a text editor, then choose **Import package** and select
-the manifest. The source must remain beside it as `main.lua`. Import validates
+ID. When deriving from the native-reference Hilbert package, also change
+`traits.ordering` from `optimizable` to `preserve_source`: imported ABI 1 packages
+require preserved source ordering. Export keeps the original manifest and Lua
+bytes; it never changes these declarations silently. Edit the files with a text
+editor, then choose **Import package** and select the manifest. The source must
+remain beside it as `main.lua`. Import validates
 the manifest, parameter schema and bounded source before saving a package;
 execution still passes through the deterministic runtime when previewing or
 slicing.

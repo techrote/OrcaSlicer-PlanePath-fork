@@ -495,7 +495,7 @@ void PlanePathPatternDialog::export_package()
         write_package_file(directory / "manifest.json", package->canonical_manifest + "\n");
         write_package_file(directory / "main.lua", package->source);
         m_status->SetForegroundColour(GetForegroundColour());
-        m_status->SetLabel(_L("Source exported. Give a derived built-in package a new ID, edit the files, then use Import package to install it."));
+        m_status->SetLabel(_L("Source exported. Give a derived built-in package a new ID; for Hilbert, change traits.ordering to preserve_source before importing."));
         m_status->Wrap(FromDIP(850));
     } catch (const std::exception &error) {
         set_error(error.what());
