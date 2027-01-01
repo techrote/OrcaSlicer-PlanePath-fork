@@ -172,3 +172,8 @@ strict gates when those properties are required. A failed requested gate returns
 status 1 while retaining the report; invalid or mismatched evidence returns
 status 2. The comparer executes neither scripts nor slicer geometry and cannot
 establish printed strength or manufacturing acceptance.
+
+For the current built-ins, see the [pattern parameter field guide](../../docs/planepath/PATTERN-PARAMETER-FIELD-GUIDE.md).
+It explains local-axis/layer controls, the GUI's separate 50,000-point
+sample cap, and an offline source-identity-gated arithmetic point preflight.
+The preflight is not native runtime or swept-coverage qualification.
