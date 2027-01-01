@@ -325,6 +325,66 @@ def main() -> int:
          lambda: check(execute(seeded, {"seed": 1})["points"] != execute(seeded, {"seed": 2})["points"],
                        "distinct seed did not alter path"))
 
+    bounded = by_id["org.planepath.bounded-edge-raster"]
+    legacy_bias = by_id["org.planepath.edge-bias"]
+    long_axis = by_id["org.planepath.long-axis-raster"]
+
+    def bounded_gap_case(size, axis, bias, offset):
+        result = execute(bounded, {"axis": axis, "bias": bias},
+                         size=size, offset=offset)
+        validate(result)
+        w, h = (max(1, n) for n in size)
+        swap = axis == "y" or (axis == "auto" and h > w)
+        along, across = (1, 0) if swap else (0, 1)
+        extent_along, extent_across = (h, w) if swap else (w, h)
+        rows = math.ceil(extent_across * (1 + abs(bias)))
+        points = result["points"]
+        check(len(points) == 2 * (rows + 1), "incorrect compensated lane count")
+        positions = []
+        for i, (a, b) in enumerate(zip(points[::2], points[1::2])):
+            check(abs(a[across] - b[across]) < 1e-10, "stroke changed transverse coordinate")
+            expected = (offset[along], offset[along] + extent_along)
+            if i % 2:
+                expected = expected[::-1]
+            check(abs(a[along] - expected[0]) < 1e-10 and abs(b[along] - expected[1]) < 1e-10,
+                  "stroke axis or alternating endpoint incorrect")
+            positions.append(a[across])
+        check(positions[0] == offset[across] and
+              positions[-1] == offset[across] + extent_across, "edge rows omitted")
+        gaps = [b - a for a, b in zip(positions, positions[1:])]
+        check(all(0 < g <= 1 + 1e-10 for g in gaps), "raw transverse gap exceeds one grid unit")
+        # A zero bias is exactly the original long-axis raster, not merely
+        # similar coordinates. No old package pin has been changed.
+        if bias == 0:
+            reference = execute(long_axis, {"axis": axis}, size=size, offset=offset)
+            check(points == reference["points"], "zero-bias path differs from long-axis reference")
+
+    for size in ((24, 16), (7, 41), (12, 12), (1.25, 2.75), (0, 0)):
+        for axis in ("auto", "x", "y"):
+            for bias in (-0.6, -0.35, 0, 0.35, 0.6):
+                test(f"bounded-edge-raster/gap/{size}/{axis}/{bias}",
+                     lambda size=size, axis=axis, bias=bias:
+                     bounded_gap_case(size, axis, bias, (-7, 11)))
+
+    def fixed_count_contrast():
+        before = execute(legacy_bias, {"bias": -0.35}, size=(24, 16))
+        after = execute(bounded, {"axis": "x", "bias": -0.35}, size=(24, 16))
+        validate(before)
+        validate(after)
+        a, b = before["points"][::2], after["points"][::2]
+        old_gap = max(q[1] - p[1] for p, q in zip(a, a[1:]))
+        new_gap = max(q[1] - p[1] for p, q in zip(b, b[1:]))
+        check(old_gap > 1 and new_gap <= 1, "expected matched spacing contrast absent")
+        check(len(b) > len(a), "compensation must explicitly increase lane count")
+        print(f"bounded-edge-raster contrast: {old_gap:.9f} -> {new_gap:.9f} maximum raw gap")
+    test("bounded-edge-raster/matched-fixed-count-contrast", fixed_count_contrast)
+
+    def bounded_budget():
+        result = execute(bounded, {"axis": "x", "bias": 0.6}, size=(8, 32000))
+        check(not result["ok"] and not result["points"], "compensated count preflight must refuse atomically")
+        check(result["vm_live_blocks"] == 0, "compensated count rejection leaked Lua blocks")
+    test("bounded-edge-raster/compensated-budget-refusal", bounded_budget)
+
     def point_budget():
         result = execute(by_id["org.planepath.hilbert"], size=(7, 7), point_limit=16)
         check(not result["ok"], "host point quota accepted")

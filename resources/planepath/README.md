@@ -21,6 +21,7 @@ parameters.
 | [Chirped ribbon](patterns/chirp-ribbon/README.md) | A smoothly changing spatial frequency moves from broad waves to fine waves across each row. | Wave amplitude, Phase, Ending wavelength, Starting wavelength |
 | [Layer braid](patterns/layer-braid/README.md) | Neighboring ribbons use a phase progression, while explicit layer index advances the braid through a stack. | Wave amplitude, Phase per layer, Phase, Phase per row, Wavelength |
 | [Edge-biased continuous raster](patterns/edge-bias/README.md) | A smooth monotone row distribution trades denser boundary lanes against denser central lanes. | Distribution bias |
+| [Bounded-gap edge raster](patterns/bounded-edge-raster/README.md) | A directional monotone raster compensates for biased row distribution to bound raw transverse spacing. | Long-stroke axis, Distribution bias |
 | [Directional fan meander](patterns/fan-meander/README.md) | Non-parallel straight lanes form a continuous fan whose transverse order remains monotone. | Alternate layers, Fan spread |
 | [Seeded two-scale ribbon](patterns/seeded-ribbon/README.md) | Two incommensurate sinusoidal scales create reproducible non-repeating ribbon contours from an explicit seed. | Contour amplitude, Phase per layer, Seed, Primary wavelength |
 | [Two-row lattice meander](patterns/lattice-meander/README.md) | Short orthogonal strokes traverse every lattice site in alternating two-row bands without a long inter-band jump. | Band direction |
