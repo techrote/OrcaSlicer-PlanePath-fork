@@ -241,7 +241,7 @@ TEST_CASE("Programmable surfaces retain boundaries and measured extrusion geomet
     Json rows=Json::array();
     std::vector<std::shared_ptr<const PatternDescriptor>> patterns;
     for (const auto &package : snapshot->patterns()) if (package->builtin) patterns.push_back(package);
-    REQUIRE(patterns.size() == 14);
+    REQUIRE(patterns.size() == 15);
     // Two native references go through the identical extrusion/measurement path.
     for (std::size_t pattern_index=0; pattern_index<patterns.size()+2; ++pattern_index) {
         const auto package=pattern_index<patterns.size() ? patterns[pattern_index] : nullptr;
