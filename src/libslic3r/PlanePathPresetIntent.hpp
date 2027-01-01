@@ -1,6 +1,7 @@
 #pragma once
 
 #include <initializer_list>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -25,6 +26,23 @@ bool is_stock_process_with_authored_binding(std::string_view origin, ReadOption 
             return true;
     }
     return false;
+}
+
+// An explicitly selected scripted role is an authored project invocation, even
+// if an older project omitted its keys from different_settings_to_system.
+// Protect the full role triplet as one unit during system-preset refresh.
+// Native roles and unrelated profile settings keep ordinary Orca behavior.
+template<class ReadOption>
+void preserve_active_project_bindings(std::set<std::string> &different_settings, ReadOption read)
+{
+    for (const char *prefix : {"top_surface", "bottom_surface", "internal_solid_infill"}) {
+        const std::string role(prefix);
+        if (read(role + "_pattern") != "scriptedplanepath")
+            continue;
+        different_settings.insert(role + "_pattern");
+        different_settings.insert(role + "_script_pattern");
+        different_settings.insert(role + "_script_params");
+    }
 }
 
 } // namespace Slic3r::PlanePath

@@ -5,6 +5,7 @@
 #include "libslic3r/Fill/FillPlanePath.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Script/PatternRegistry.hpp"
 #include "libslic3r/SVG.hpp"
 #include "test_helpers.hpp"
@@ -590,4 +591,52 @@ end
     CHECK(roles[erTopSolidInfill]>0);
     CHECK(roles[erBottomSurface]>0);
     CHECK(roles[erSolidInfill]>0);
+}
+
+TEST_CASE("External project refresh retains explicitly active scripted binding triplets",
+          "[PlanePathConformance][Regression]")
+{
+    PresetBundle bundle;
+    const auto &defaults = bundle.prints.default_preset().config;
+    DynamicPrintConfig system(defaults), project(defaults);
+    const std::string active_role = GENERATE(std::string("top_surface"),
+        std::string("bottom_surface"), std::string("internal_solid_infill"));
+    const auto package = PatternRegistry::instance().snapshot()->find("org.planepath.seeded-ribbon");
+    REQUIRE(package);
+    for (const auto *prefix : {"top_surface", "bottom_surface", "internal_solid_infill"}) {
+        const std::string role(prefix);
+        system.set_deserialize_strict(role+"_pattern","monotonic");
+        system.set(role+"_script_pattern",std::string());
+        system.set(role+"_script_params",std::string("{}"));
+        project.set_deserialize_strict(role+"_pattern",role==active_role ? "scriptedplanepath" : "monotonic");
+        project.set(role+"_script_pattern",package->selection());
+        project.set(role+"_script_params",std::string("{\"seed\":1729}"));
+    }
+    system.set_deserialize_strict("wall_loops","3");
+    project.set_deserialize_strict("wall_loops","2");
+    // Match the normal external project loader's nonempty sentinel metadata
+    // even when a legacy file had an empty process override column.
+    const auto mask = GENERATE(0,1,2,3,4,5,6,7);
+    std::set<std::string> different{"print_settings_id"};
+    if (mask&1) different.insert(active_role+"_pattern");
+    if (mask&2) different.insert(active_role+"_script_pattern");
+    if (mask&4) different.insert(active_role+"_script_params");
+    int refresh_calls=0;
+    const auto result = Preset::load_external_config(Preset::TYPE_PRINT,
+        defaults,project,different,[&](const std::string &) -> DynamicPrintConfig* {
+            ++refresh_calls;
+            return &system;
+        },nullptr);
+    CHECK(refresh_calls==1);
+    for (const auto *prefix : {"top_surface", "bottom_surface", "internal_solid_infill"}) {
+        const std::string role(prefix);
+        const auto &expected=role==active_role ? project : system;
+        for (const auto *suffix : {"_pattern","_script_pattern","_script_params"}) {
+            CAPTURE(role,suffix,mask);
+            CHECK(result.option(role+suffix)->serialize()==expected.option(role+suffix)->serialize());
+        }
+    }
+    // Ordinary unmarked process options still refresh; input stays intact.
+    CHECK(result.option("wall_loops")->serialize()==system.option("wall_loops")->serialize());
+    CHECK(project.option("wall_loops")->serialize()=="2");
 }

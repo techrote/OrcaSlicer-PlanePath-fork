@@ -3,6 +3,7 @@
 #include "Config.hpp"
 #include "Exception.hpp"
 #include "Preset.hpp"
+#include "PlanePathPresetIntent.hpp"
 #include "PresetBundle.hpp"
 #include "AppConfig.hpp"
 #include "LocalesUtils.hpp"
@@ -1046,7 +1047,20 @@ DynamicPrintConfig Preset::load_external_config(Type type, const DynamicPrintCon
             std::string extruder_id_name, extruder_variant_name;
             std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
             Preset::get_extruder_names_and_keysets(type, extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
-            cfg.update_non_diff_values_to_base_config(*base_config, cfg_keys, different_settings_list, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
+            // Projects emitted by older CLI builds may carry an actual scripted role
+            // but no override metadata for its binding. Never silently substitute a
+            // native system pattern, a different package pin or default parameters.
+            // This common load path serves both CLI and GUI external project presets.
+            auto effective_different_settings = different_settings_list;
+            if (type == TYPE_PRINT) {
+                PlanePath::preserve_active_project_bindings(effective_different_settings, [&project_config](const std::string &key) {
+                    const ConfigOption *option = project_config.option(key);
+                    return option ? option->serialize() : std::string();
+                });
+                if (effective_different_settings.size() != different_settings_list.size())
+                    BOOST_LOG_TRIVIAL(warning) << "PlanePath: retained an explicit scripted project binding missing from preset override metadata; inspect other refreshed process settings.";
+            }
+            cfg.update_non_diff_values_to_base_config(*base_config, cfg_keys, effective_different_settings, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
         }
     }
     if (keys)
