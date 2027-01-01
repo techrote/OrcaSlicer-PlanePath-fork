@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -142,7 +143,7 @@ TEST_CASE("Ordered clipping bounds host work and retains no partial output",
         REQUIRE_THROWS_AS(clip_ordered_script_paths(source,region,{},limits,&statistics),SlicingError);
         CHECK(statistics.native_calls==0);
     }
-    SECTION("Multiplication is checked against the pair-work limit before native work") {
+    SECTION("Actual broad-phase and native work charge refuses before the first native call") {
         limits.segment_boundary_pairs=15;
         REQUIRE_THROWS_WITH(clip_ordered_script_paths(source,region,{},limits,&statistics),
             Catch::Matchers::ContainsSubstring("work limit exceeded"));
@@ -163,7 +164,7 @@ TEST_CASE("Ordered clipping bounds host work and retains no partial output",
         CHECK(statistics.native_calls==1);
     }
     SECTION("Canceled native clipping stops between bounded calls") {
-        const Polylines many{Polyline(Points{{10,10},{11,11},{12,10},{13,11},{14,10},{15,11}})};
+        const Polylines many{Polyline(Points{{-30,10},{130,10},{-30,20},{130,20},{-30,30},{130,30}})};
         Polylines retained{Polyline(Points{{1,2},{3,4}})};
         const auto cancel=[&]() { if (statistics.native_calls>=3) throw CanceledException(); };
         REQUIRE_THROWS_AS(
@@ -213,8 +214,113 @@ TEST_CASE("Quota-sized repeated hole crossings reject excessive clipped expansio
         Catch::Matchers::ContainsSubstring("output point limit exceeded"));
     require_sequence(retained,{Points{{1,2},{3,4}}});
     CHECK(statistics.source_points==100000);
-    CHECK(statistics.segment_boundary_pairs==3599964);
+    CHECK(statistics.segment_boundary_pairs ==
+          statistics.index_node_tests+statistics.index_edge_tests+statistics.native_boundary_vertices);
+    CHECK(statistics.segment_boundary_pairs <= OrderedPathClipLimits{}.segment_boundary_pairs);
+    CHECK(statistics.native_boundary_vertices==11112*36);
     CHECK(statistics.native_calls==11112);
     CHECK(statistics.output_points==200000);
     CHECK(statistics.output_fragments==100000);
+}
+
+TEST_CASE("Ordered Peano clipping accepts a dense boundary without multiplying all pairs",
+          "[ScriptedPathClipping][Regression][PlanePathConformance]")
+{
+    // Actual order-five Peano recurrence (the package's reflections), in a
+    // 243x243 covering square. This is a synthetic analytic geometry fixture,
+    // not a copy of an owner's model or a Lua runtime invocation.
+    Points source;
+    std::function<void(int,int,int,int,int)> visit=[&](int n,int x,int y,int dx,int dy) {
+        if (n==1) { source.emplace_back(x*10,y*10); return; }
+        const int h=n/3;
+        for (int col=0;col<3;++col)
+            for (int step=0;step<3;++step) {
+                const int row=col%2==0 ? step : 2-step;
+                const bool fx=row%2==1,fy=col%2==1;
+                visit(h,x+(col*h+(fx?h-1:0))*dx,y+(row*h+(fy?h-1:0))*dy,
+                      fx?-dx:dx,fy?-dy:dy);
+            }
+    };
+    visit(243,0,0,1,1);
+    REQUIRE(source.size()==59049);
+    // 4,096 collinear contour edges plus one four-edge hole. The prior
+    // unconditional all-pairs product was 242,096,800, above the unchanged
+    // 33,554,432 ceiling. Both ring and hole boundaries sit off the source grid.
+    Points contour;
+    constexpr int N=1024;
+    for (int i=0;i<N;++i) contour.emplace_back(-5+i*2430/N,-5);
+    for (int i=0;i<N;++i) contour.emplace_back(2425,-5+i*2430/N);
+    for (int i=0;i<N;++i) contour.emplace_back(2425-i*2430/N,2425);
+    for (int i=0;i<N;++i) contour.emplace_back(-5,2425-i*2430/N);
+    const ExPolygon region(Polygon(std::move(contour)),
+        Polygon(Points{{235,615},{235,655},{275,655},{275,615}}));
+    // Independent axis-interval oracle: every source vertex lies inside the
+    // outer rectangle; remove exact hole overlap, preserving directed order
+    // and joining only original consecutive retained endpoint occurrences.
+    std::vector<Points> expected;
+    bool reaches_previous=false;
+    bool all_axis=true;
+    for (std::size_t i=1;i<source.size();++i) {
+        const Point &a=source[i-1],&b=source[i];
+        const bool x=a.y()==b.y();
+        all_axis=all_axis && (x ? a.x()!=b.x() : a.x()==b.x());
+        const coord_t v0=x?a.x():a.y(),v1=x?b.x():b.y(),fixed=x?a.y():a.x();
+        const coord_t low=x?235:615,high=x?275:655,other_low=x?615:235,other_high=x?655:275;
+        const coord_t l=std::min(v0,v1),h=std::max(v0,v1);
+        std::vector<std::pair<coord_t,coord_t>> pieces;
+        if (fixed<other_low || fixed>other_high || h<=low || l>=high)
+            pieces.emplace_back(l,h);
+        else {
+            if (l<low) pieces.emplace_back(l,std::min(h,low));
+            if (h>high) pieces.emplace_back(std::max(l,high),h);
+        }
+        if (v0>v1) {
+            std::reverse(pieces.begin(),pieces.end());
+            for (auto &piece:pieces) std::swap(piece.first,piece.second);
+        }
+        const auto point=[&](coord_t t) { return x?Point(t,fixed):Point(fixed,t); };
+        for (std::size_t j=0;j<pieces.size();++j) {
+            const Point begin=point(pieces[j].first), end=point(pieces[j].second);
+            if (j==0 && reaches_previous && begin==a && expected.back().back()==a)
+                expected.back().push_back(end);
+            else expected.emplace_back(Points{begin,end});
+        }
+        reaches_previous=!pieces.empty() && point(pieces.back().second)==b;
+    }
+    REQUIRE(all_axis);
+    OrderedPathClipStatistics statistics;
+    const auto result=clip_ordered_script_paths({Polyline(source)},region,{},{},&statistics);
+    require_sequence(result,expected);
+    CHECK(statistics.boundary_vertices==4100);
+    CHECK(statistics.native_calls<1000);
+    CHECK(statistics.fast_contained_segments>50000);
+    CHECK(statistics.fast_exterior_segments>0);
+    CHECK(statistics.output_points==59039);
+    CHECK(statistics.output_fragments==4);
+    CHECK(statistics.segment_boundary_pairs ==
+          statistics.index_node_tests+statistics.index_edge_tests+statistics.native_boundary_vertices);
+    CHECK(statistics.segment_boundary_pairs < OrderedPathClipLimits{}.segment_boundary_pairs);
+}
+
+TEST_CASE("Clear-segment winding and cancellation retain ordered path semantics",
+          "[ScriptedPathClipping][Regression]")
+{
+    const auto region=clip_hole();
+    SECTION("Clear hole-inside path is absent; independent adjacent paths do not merge") {
+        const auto result=clip_ordered_script_paths({
+            Polyline(Points{{45,45},{55,55}}),
+            Polyline(Points{{10,10},{20,10}}),
+            Polyline(Points{{20,10},{30,10}})},region);
+        require_sequence(result,{Points{{10,10},{20,10}},Points{{20,10},{30,10}}});
+    }
+    SECTION("Clear-segment fast path still propagates cancellation atomically") {
+        OrderedPathClipStatistics s;
+        const Polylines source{Polyline(Points{{1,1},{2,1},{3,1},{4,1},{5,1},{6,1}})};
+        Polylines retained{Polyline(Points{{1,2},{3,4}})};
+        const auto cancel=[&]() { if (s.fast_contained_segments>=3) throw CanceledException(); };
+        REQUIRE_THROWS_AS(retained=clip_ordered_script_paths(source,region,cancel,{},&s),CanceledException);
+        require_sequence(retained,{Points{{1,2},{3,4}}});
+        CHECK(s.native_calls==0);
+        CHECK(s.fast_contained_segments==3);
+    }
 }

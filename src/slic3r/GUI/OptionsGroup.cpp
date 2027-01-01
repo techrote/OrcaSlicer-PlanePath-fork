@@ -113,8 +113,12 @@ const t_field& OptionsGroup::build_field(const t_config_option_key& id, const Co
     field->m_on_change   = [this](const std::string& opt_id, const boost::any& value) {
         //! This function will be called from Field.
         //! Call OptionGroup._on_change(...)
-        if (!m_disabled)
+        if (!m_disabled) {
+            auto intercept = m_field_edit_interceptors.find(opt_id);
+            if (intercept != m_field_edit_interceptors.end() && intercept->second(value))
+                return;
             this->on_change_OG(opt_id, value);
+        }
     };
     field->m_on_kill_focus = [this](const std::string& opt_id) {
         //! This function will be called from Field.

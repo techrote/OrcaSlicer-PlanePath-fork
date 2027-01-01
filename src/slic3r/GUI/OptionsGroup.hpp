@@ -131,6 +131,10 @@ public:
 	int				ctrl_horiz_alignment{ wxALIGN_LEFT};
     column_t		extra_column {nullptr};
     t_change		m_on_change { nullptr };
+    // Optional field-edit interceptors run before on_change_OG writes config.
+    // Returning true consumes the field event; direct config restore/reload
+    // paths still use on_change_OG and never enter the interceptor.
+    std::map<t_config_option_key, std::function<bool(const boost::any &)>> m_field_edit_interceptors;
 	// To be called when the field loses focus, to assign a new initial value to the field.
 	// Used by the relative position / rotation / scale manipulation fields of the Object Manipulation UI.
     t_kill_focus    m_fill_empty_value { nullptr };

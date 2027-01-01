@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -65,6 +67,113 @@ bool boundary_overlap(const Edge &source, const Edge &boundary)
     return std::max(source.min_y,boundary.min_y) <
            std::min(source.max_y,boundary.max_y);
 }
+
+// Bounded broad phase: retain exact directed boundary edges, including holes.
+// An absent AABB candidate certifies that a complete source segment does not
+// touch a boundary. A candidate is deliberately conservative: native clipping
+// still owns all crossing, touching and rounding semantics.
+struct Box {
+    coord_t min_x, max_x, min_y, max_y;
+};
+
+Box box(const Edge &e) { return {e.min_x,e.max_x,e.min_y,e.max_y}; }
+
+bool intersects(const Box &a, const Box &b)
+{
+    return a.min_x <= b.max_x && b.min_x <= a.max_x &&
+           a.min_y <= b.max_y && b.min_y <= a.max_y;
+}
+
+class EdgeIndex {
+    struct Node {
+        Box bounds;
+        std::size_t begin, end, left=0, right=0;
+    };
+    std::vector<Edge> &edges;
+    std::vector<Node> nodes;
+
+    template<class Poll>
+    std::size_t build(std::size_t begin, std::size_t end, Poll &tick)
+    {
+        Box b=box(edges[begin]);
+        for (std::size_t i=begin+1;i<end;++i) {
+            tick();
+            const auto &e=edges[i];
+            b.min_x=std::min(b.min_x,e.min_x); b.max_x=std::max(b.max_x,e.max_x);
+            b.min_y=std::min(b.min_y,e.min_y); b.max_y=std::max(b.max_y,e.max_y);
+        }
+        const std::size_t id=nodes.size();
+        nodes.push_back({b,begin,end});
+        if (end-begin<=8) return id;
+        // Differences and centre sums fit because all coordinates have been
+        // checked against Clipper2's narrower integer domain.
+        const bool x_axis=b.max_x-b.min_x>=b.max_y-b.min_y;
+        std::sort(edges.begin()+begin,edges.begin()+end,[&](const Edge &a,const Edge &c) {
+            tick();
+            return x_axis ? a.min_x+a.max_x<c.min_x+c.max_x
+                          : a.min_y+a.max_y<c.min_y+c.max_y;
+        });
+        const std::size_t midpoint=begin+(end-begin)/2;
+        const auto left=build(begin,midpoint,tick);
+        const auto right=build(midpoint,end,tick);
+        nodes[id].left=left; nodes[id].right=right;
+        return id;
+    }
+
+    template<class Step,class Visit>
+    void query(std::size_t id,const Box &target,Step &step,Visit &visit) const
+    {
+        step(true);
+        const auto &node=nodes[id];
+        if (!intersects(node.bounds,target)) return;
+        if (node.left!=0) {
+            query(node.left,target,step,visit);
+            query(node.right,target,step,visit);
+        } else {
+            for (std::size_t i=node.begin;i<node.end;++i) {
+                step(false);
+                if (intersects(box(edges[i]),target)) visit(edges[i]);
+            }
+        }
+    }
+
+public:
+    template<class Poll> EdgeIndex(std::vector<Edge> &es,Poll &tick) : edges(es)
+    {
+        // Boundary vertices already have a separate trusted host ceiling.
+        if (!edges.empty()) build(0,edges.size(),tick);
+    }
+
+    template<class Step,class Visit>
+    void visit(const Box &target,Step &step,Visit &callback) const
+    {
+        if (!nodes.empty()) query(0,target,step,callback);
+    }
+
+    template<class Step>
+    bool contains_clear_point(const Point &p,Step &step) const
+    {
+        // Half-open directed crossings of a positive horizontal ray; match
+        // production intersection_pl's NonZero fill rule rather than assuming
+        // alternating ring parity. The caller has already established that p
+        // cannot be on a boundary. All cross signs are native exact integers.
+        std::int64_t winding=0;
+        const Clipper2Lib::Point64 probe(p.x(),p.y());
+        auto cross=[&](const Edge &e) {
+            if (e.a.y()<=p.y() && p.y()<e.b.y()) {
+                if (Clipper2Lib::CrossProductSign(
+                    Clipper2Lib::Point64(e.a.x(),e.a.y()),
+                    Clipper2Lib::Point64(e.b.x(),e.b.y()),probe)>0) ++winding;
+            } else if (e.b.y()<=p.y() && p.y()<e.a.y()) {
+                if (Clipper2Lib::CrossProductSign(
+                    Clipper2Lib::Point64(e.a.x(),e.a.y()),
+                    Clipper2Lib::Point64(e.b.x(),e.b.y()),probe)<0) --winding;
+            }
+        };
+        visit({p.x(),Clipper2Lib::MAX_COORD,p.y(),p.y()},step,cross);
+        return winding!=0;
+    }
+};
 
 // Integer comparisons avoid a nearest-segment search and floating-point ties
 // at large coordinates. Coordinate differences fit after check_coordinate().
@@ -137,29 +246,65 @@ Polylines clip_ordered_script_paths(
     };
     add_ring(region.contour);
     for (const auto &hole : region.holes) add_ring(hole);
-    if (stats.boundary_vertices &&
-        stats.source_segments > limits.segment_boundary_pairs / stats.boundary_vertices)
-        reject("segment/boundary work limit exceeded");
-    stats.segment_boundary_pairs = stats.source_segments * stats.boundary_vertices;
+    const auto index_tick = [&]() {
+        if ((++iterations & 255u)==0) poll();
+    };
+    // The boundary vertex ceiling bounds the one-time tree build. Every node
+    // and leaf-edge examination, plus a complete boundary pass for each native
+    // fallback, consumes the unchanged segment/boundary work allowance.
+    auto tick = index_tick;
+    EdgeIndex index(boundary,tick);
+    auto query_step = [&](bool node) {
+        charge(stats.segment_boundary_pairs,1,limits.segment_boundary_pairs,
+               "segment/boundary work limit exceeded");
+        if (node) ++stats.index_node_tests;
+        else ++stats.index_edge_tests;
+        tick();
+    };
 
     Polylines result;
     for (const auto &source : sources) {
         bool previous_reaches_vertex = false;
+        std::optional<bool> previous_clear_inside;
         for (std::size_t i=1; i<source.points.size(); ++i) {
             poll();
             const Point &a=source.points[i-1], &b=source.points[i];
             const Edge segment=edge(a,b);
-            for (const auto &candidate : boundary) {
-                if ((++iterations & 255u)==0) poll();
+            bool boundary_candidate=false;
+            auto check_boundary = [&](const Edge &candidate) {
+                boundary_candidate=true;
                 if (boundary_overlap(segment,candidate))
                     reject("positive-length boundary coincidence is unsupported; "
                            "change the pattern or its parameters");
-            }
+            };
+            index.visit(box(segment),query_step,check_boundary);
 
-            const Polyline subject(Points{a,b});
-            Polylines fragments = intersection_pl(subject,region);
-            ++stats.native_calls;
-            poll();
+            Polylines fragments;
+            if (!boundary_candidate) {
+                // Consecutive clear segments share an exact vertex and cannot
+                // change winding without a boundary contact. Reuse only this
+                // proven state, and invalidate it for every native fallback.
+                const bool inside = previous_clear_inside.has_value()
+                    ? *previous_clear_inside
+                    : index.contains_clear_point(a,query_step);
+                if (!previous_clear_inside.has_value()) ++stats.point_classifications;
+                previous_clear_inside=inside;
+                if (inside) {
+                    fragments.emplace_back(Points{a,b});
+                    ++stats.fast_contained_segments;
+                } else {
+                    ++stats.fast_exterior_segments;
+                }
+            } else {
+                previous_clear_inside.reset();
+                charge(stats.segment_boundary_pairs,stats.boundary_vertices,limits.segment_boundary_pairs,
+                       "segment/boundary work limit exceeded");
+                stats.native_boundary_vertices+=stats.boundary_vertices;
+                const Polyline subject(Points{a,b});
+                fragments=intersection_pl(subject,region);
+                ++stats.native_calls;
+                poll();
+            }
             if (fragments.size() > limits.output_fragments)
                 reject("native fragment count exceeds the output fragment limit");
             const AlongSegment along(a,b);
@@ -210,3 +355,4 @@ Polylines clip_ordered_script_paths(
 }
 
 } // namespace Slic3r::PlanePath
+

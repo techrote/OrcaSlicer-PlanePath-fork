@@ -11,7 +11,8 @@
 namespace Slic3r::PlanePath {
 
 // Trusted host limits, separate from the Lua generation quotas. Work measures
-// source-segment/boundary-edge pairs; the boundary cap also bounds each native
+// actual spatial-index node/edge examinations and one full boundary pass per
+// native fallback; the boundary cap bounds the one-time index and each native
 // call between cancellation polls. No request is simplified to fit a limit.
 struct OrderedPathClipLimits {
     std::size_t source_points = 100000;
@@ -26,6 +27,12 @@ struct OrderedPathClipStatistics {
     std::size_t source_segments = 0;
     std::size_t boundary_vertices = 0;
     std::size_t segment_boundary_pairs = 0;
+    std::size_t index_node_tests = 0;
+    std::size_t index_edge_tests = 0;
+    std::size_t native_boundary_vertices = 0;
+    std::size_t point_classifications = 0;
+    std::size_t fast_contained_segments = 0;
+    std::size_t fast_exterior_segments = 0;
     std::size_t native_calls = 0;
     std::size_t output_points = 0;
     std::size_t output_fragments = 0;

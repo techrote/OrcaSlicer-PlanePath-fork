@@ -2751,45 +2751,76 @@ void TabPrint::build()
     load_initial_data();
 
     // PlanePath keeps the native enum static; each solid context owns a package
-    // selection and canonical JSON. The dialog returns both as one user edit.
+    // selection and canonical JSON. An empty first-use binding is selected
+    // before the field event writes the scripted enum into the config.
     auto append_script_controls = [this](ConfigOptionsGroupShp group,
                                          const std::string &prefix, PlanePath::ScriptSurface surface) {
+        const std::string pattern_key = prefix + "_pattern";
         const std::string id_key = prefix + "_script_pattern";
         const std::string params_key = prefix + "_script_params";
+        auto choose_pattern = [this, pattern_key, id_key, params_key, surface](bool activate_script) {
+            try {
+                PlanePathPatternDialog dialog(this, m_config->opt_string(id_key),
+                                              m_config->opt_string(params_key), surface);
+                if (dialog.ShowModal() != wxID_OK) {
+                    if (activate_script) reload_config();
+                    return;
+                }
+                const bool change_enum = activate_script &&
+                    m_config->option(pattern_key)->getInt() != int(ipScriptedPlanePath);
+                if (!change_enum && m_config->opt_string(id_key) == dialog.selection() &&
+                    m_config->opt_string(params_key) == dialog.parameters()) {
+                    if (activate_script) reload_config();
+                    return;
+                }
+                // Allocate companions before committing, and group all three
+                // edits into the existing model/plate snapshot and update guard.
+                auto id = std::make_unique<ConfigOptionString>(dialog.selection());
+                auto params = std::make_unique<ConfigOptionString>(dialog.parameters());
+                std::unique_ptr<Plater::SingleSnapshot> snapshot;
+                if (auto *plater = wxGetApp().plater())
+                    snapshot = std::make_unique<Plater::SingleSnapshot>(plater);
+                SuppressBackgroundProcessingUpdate suppress_update;
+                m_config->set_key_value(id_key, id.release());
+                m_config->set_key_value(params_key, params.release());
+                if (change_enum)
+                    m_config->option(pattern_key)->setInt(int(ipScriptedPlanePath));
+                update_dirty();
+                on_value_change(id_key, dialog.selection());
+                on_value_change(params_key, dialog.parameters());
+                // Publish the scripted enum to object overrides last, after
+                // both companion values have been written.
+                if (change_enum)
+                    on_value_change(pattern_key, int(ipScriptedPlanePath));
+                reload_config();
+            } catch (const std::exception &error) {
+                if (activate_script) reload_config();
+                MessageDialog dialog(this, wxString::FromUTF8(error.what()),
+                                     _L("PlanePath pattern"), wxOK | wxICON_ERROR);
+                dialog.ShowModal();
+            }
+        };
+        group->m_field_edit_interceptors[pattern_key] =
+            [this, id_key, choose_pattern](const boost::any &value) {
+                const int *pattern = boost::any_cast<int>(&value);
+                if (!pattern || *pattern != int(ipScriptedPlanePath) ||
+                    !m_config->opt_string(id_key).empty())
+                    return false;
+                // The combo box has changed visually, but the config still
+                // carries its prior value. Restore it without firing a field
+                // event (including mixed object overrides), then ask explicitly.
+                reload_config();
+                choose_pattern(true);
+                return true;
+            };
         Option id_option = group->get_option(id_key);
         id_option.opt.width = 30;
         Line id_line = group->create_single_option_line(id_option);
-        id_line.append_widget([this, id_key, params_key, surface](wxWindow *parent) {
+        id_line.append_widget([choose_pattern](wxWindow *parent) {
             auto *sizer = new wxBoxSizer(wxHORIZONTAL);
             auto *button = new wxButton(parent, wxID_ANY, _L("Browse / preview"));
-            button->Bind(wxEVT_BUTTON, [this, id_key, params_key, surface](wxCommandEvent &) {
-                try {
-                    PlanePathPatternDialog dialog(this, m_config->opt_string(id_key),
-                                                  m_config->opt_string(params_key), surface);
-                    if (dialog.ShowModal() != wxID_OK) return;
-                    if (m_config->opt_string(id_key) == dialog.selection() &&
-                        m_config->opt_string(params_key) == dialog.parameters())
-                        return;
-                    // Keep the package and its parameter schema in one undo step
-                    // when model or plate overrides dispatch two change handlers.
-                    std::unique_ptr<Plater::SingleSnapshot> snapshot;
-                    if (auto *plater = wxGetApp().plater())
-                        snapshot = std::make_unique<Plater::SingleSnapshot>(plater);
-                    SuppressBackgroundProcessingUpdate suppress_update;
-                    m_config->set_key_value(id_key, new ConfigOptionString(dialog.selection()));
-                    m_config->set_key_value(params_key, new ConfigOptionString(dialog.parameters()));
-                    update_dirty();
-                    // Dispatch through the existing model/plate override handlers as
-                    // well as the global preset handler; neither companion is lost.
-                    on_value_change(id_key, dialog.selection());
-                    on_value_change(params_key, dialog.parameters());
-                    reload_config();
-                } catch (const std::exception &error) {
-                    MessageDialog dialog(this, wxString::FromUTF8(error.what()),
-                                         _L("PlanePath pattern"), wxOK | wxICON_ERROR);
-                    dialog.ShowModal();
-                }
-            });
+            button->SetToolTip(_L("Choose an installed PlanePath package and its parameters; Use pattern saves the selection."));
+            button->Bind(wxEVT_BUTTON, [choose_pattern](wxCommandEvent &) { choose_pattern(false); });
             sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL);
             return sizer;
         });

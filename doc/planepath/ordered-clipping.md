@@ -5,9 +5,14 @@ order restoration also need host limits: a path with many hole fragments can
 otherwise spend source-points × fragments work in nearest-segment searches, and
 a first-occurrence coordinate map cannot distinguish repeated source visits.
 
-`clip_ordered_script_paths` clips each directed source segment using the existing
-native integer polygon intersection. Segment order is known before clipping;
-each segment's fragments are oriented and ordered using integer coordinates.
+`clip_ordered_script_paths` retains directed source-segment order before any
+intersection. A bounded AABB tree examines every conservatively overlapping
+boundary edge, including holes. A clear segment has no boundary-box candidate:
+exact NonZero winding classifies it as wholly inside or outside, and adjacent
+clear segments may reuse the classification across their shared source vertex.
+Any boundary-box candidate retains the existing native integer polygon
+intersection, including crossings, point contacts and rounding semantics.
+Each segment's fragments are oriented and ordered using integer coordinates.
 No nearest-source search or first-occurrence vertex map is involved. Repeated
 coordinates, transverse crossings and retraced segments keep their original
 occurrence order and multiplicity.
@@ -23,15 +28,20 @@ vertices at successful joins; it removes only the duplicated shared endpoint.
 |---|---:|
 | Source points across input paths | 100,000 |
 | Fill boundary vertices, including holes | 8,192 |
-| Source segments × boundary vertices | 33,554,432 |
+| Spatial-index node/edge examinations + native fallback boundary passes | 33,554,432 |
 | Returned points | 200,000 |
 | Returned fragments | 100,000 |
 
-The work product is checked without overflowing before native intersection
-starts. It bounds repeated boundary processing; it is not a VM-instruction or
-wall-clock counter. The separate boundary ceiling bounds the size of each
-uncancellable native intersection call. Cancellation is polled before and after
-every native call and at intervals of 256 host-loop operations.
+The same numerical work cap charges every spatial-index node and leaf-edge
+examination, including winding ray queries, and one complete boundary-vertex
+pass before each native fallback. The one-time balanced index is bounded by the
+existing boundary vertex ceiling and polled for cancellation during construction.
+The cap is not a VM-instruction or wall-clock counter. It still bounds hostile
+or pathologically complex boundary processing and can reject a request. No
+all-pairs product is charged for interactions that demonstrably do not occur.
+The separate boundary ceiling bounds the size of each uncancellable native
+intersection call. Cancellation is polled per source segment, before and after
+native work, and at intervals of 256 host-loop operations.
 
 All geometry remains local until successful return. Resource exhaustion or an
 unsupported geometric case throws `SlicingError`; a cancellation exception
@@ -87,7 +97,7 @@ for every polygon or replace full slicer qualification.
 
 Geometric checks do not establish printed strength or manufacturing acceptance.
 
-## Focused helper measurements
+## Historical pre-index focused helper measurements
 
 The committed helper source at `2e0a12e39463d2e860a3eb6d6eeff154b7f129f6`
 passed 52 focused checks in a standalone probe linked to the actual vendored
@@ -120,3 +130,25 @@ native calls, at 200,000 locally accumulated points and 100,000 fragments,
 without replacing the caller's existing output. It completed this rejection in
 120 ms uninstrumented and 1.14 s with ASan/UBSan on the measured host. This case
 uses the real default ceilings, not artificially lowered test quotas.
+
+
+## Dense boundary regression — 2027-01-01
+
+The exact earlier candidate rejected a synthetic order-five Peano covering
+square (59,049 source points) in a dense four-edge-shape contour with 4,096
+collinear vertices and a four-edge hole, solely because its hypothetical
+all-pairs product was 242,096,800. The indexed helper preserves the unchanged
+33,554,432 charged-work cap and leaves the boundary/point/fragment limits
+unchanged. It returned the exact independent analytic directed-axis oracle:
+59,039 output points and four fragments (including hole clipping), using
+500,587 charged units, six native calls, 59,029 whole-inside segments, 13 wholly
+outside segments and seven winding classifications. In one isolated native
+MSVC Release focused sample the candidate took 13 ms; that is not a full
+slicer or model-specific duration. The same exact vendored Clipper2 engine
+matched 1,200 additional short native open-segment cases. The original
+100,000-point repeated eight-hole expansion still atomically rejects at
+200,000 locally accumulated points, 100,000 fragments and 11,112 native calls.
+The local probe uses storage-only Slic3r type adapters and a standard heap
+allocator adapter rather than the production TBB allocator. Repository Catch2
+regressions use real Slic3r types and await integrated CI. The owner's actual
+high-triangle model and physical G-code/print were not examined or executed.
