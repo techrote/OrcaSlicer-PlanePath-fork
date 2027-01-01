@@ -724,6 +724,10 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	std::set<SurfaceFillParams> 						set_surface_params;
 	std::vector<std::vector<const SurfaceFillParams*>> 	region_to_surface_params(layer.regions().size(), std::vector<const SurfaceFillParams*>());
     SurfaceFillParams									params;
+    auto reset_contextual_params = [&params]() {
+        params.fill_order = SurfaceFillOrder::Default;
+        params.smooth_factor = 0.;
+    };
     bool 												has_internal_voids = false;
 	const PrintObjectConfig&							object_config = layer.object()->config();
 
@@ -751,8 +755,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	        	has_internal_voids = true;
 	        else {
 		        const PrintRegionConfig &region_config = layerm.region().config();
-                // The key is reused; reset only the *new* invocation identity.
-                // fill_order and smooth_factor carry-over remain under issue #24.
+                // Each surface starts with independent contextual settings and invocation identity.
+                reset_contextual_params();
                 params.script_invocation = {};
                 ScriptedPlanePathContext script_context = ScriptedPlanePathContext::None;
 		        FlowRole extrusion_role = surface.is_top() ? frTopSolidInfill : (surface.is_solid() ? frSolidInfill : frInfill);
@@ -826,12 +830,6 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 // center-based pattern; everything else stays at Default to keep batching together.
                 params.script_invocation = scripted_invocation_for_effective_pattern(
                     region_config, params.pattern, is_bridge ? ScriptedPlanePathContext::None : script_context);
-                // Scripts do not inherit sparse smoothing or native surface-order
-                // state from the preceding region. Native behavior stays unchanged.
-                if (params.pattern == ipScriptedPlanePath) {
-                    params.fill_order = SurfaceFillOrder::Default;
-                    params.smooth_factor = 0.;
-                }
                 // Package traits are resolved from the immutable slice snapshot.
                 if (params.pattern != ipScriptedPlanePath && native_fill_pattern_traits(params.pattern).surface_fill_order) {
                     if (params.extrusion_role == erTopSolidInfill)
@@ -1050,7 +1048,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	        		break;
 	        	}
 	        if (internal_solid_fill == nullptr) {
-	        	// Produce another solid fill.
+	        	// Produce another solid fill. This bypasses normal surface traversal,
+                // so reset contextual fields before reusing the scratch key.
+                reset_contextual_params();
 		        params.extruder 	 = layerm.region().extruder(frSolidInfill);
                 const auto top_pattern = layerm.region().config().top_surface_pattern;
                 if(top_pattern == ipMonotonic || top_pattern == ipMonotonicLine)

@@ -1,0 +1,13 @@
+# PlanePath native contextual-fill reconciliation — 2027-01-01 02:17 UTC
+
+## Source and actual change
+- Integration target PR #29, exact base `21425c6df363395ce8ad5b9b0d958603f179d4ea`.
+- Evidence donor PR #27, exact head `17ef7ee74d02711d58f877467e8513fa918c8afd`, prior hosted native run `38222627695` successful on that donor, not this reconciliation.
+- #29 already resets scripted invocation identity per non-void surface and in `set_native_effective_fill_pattern`; it only reset fill order/smoothing when the effective pattern was scripted. This change ports #27's neutral `fill_order` and `smooth_factor` initialization to the normal surface boundary and the separately synthesized collapsed-void internal-solid fallback. The late scripted-only reset is redundant and removed; existing native trait checks and conditional assignment remain. Scratched invocation identity remains per-surface; the native-substitution helper clears the identity in the synthetic fallback and narrow-region substitution as before.
+- Retain donor's exact three actual slicing regression cases in `tests/fff_print/test_fill.cpp` in place of the two historical carry-over characterization cases. They exercise both pattern/region orders, top/bottom and default/outward combinations; distinct effective native order remains part of batching identity; changing sparse Hilbert smoothing genuinely changes sparse paths while preserving exact solid paths in either region order. No weakening of other tests, scripted registry, configuration, serialization, clipping, or native enum/traits.
+- Imported donor design note intact. No generated binaries, vendor dependencies, upstream sync or branch operations in this checkpoint.
+
+## Qualification
+- Connector whole-file bytes revalidated with actual Git blob SHA-1 for both edited base files. Three donor regression case block bytes taken from exact donor and retained; source-only patch contains two reset invocations, one normal and one synthetic fallback.
+- Cloud compiler present, but no CMake/Ninja or retained Orca source/dependency build; no new heavyweight build. This is an **uncompiled source candidate**; donor's success is not candidate qualification.
+- Next: run existing full Windows/Linux PlanePath CI at exact new head, including focused native `[PlanePathConformance]` and existing scripted native/property suites. Verify the collapsed-void fallback path remains covered by existing real slice cases or add a specific real case if missing; don't represent structural inspection as runtime proof. QA independently check normal GUI workflow and portable delivery before conditional integration admission.
