@@ -24,6 +24,7 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PlanePathPresetIntent.hpp"
 #include "libslic3r/SVG.hpp"
 #include "libslic3r/libslic3r.h"
 
@@ -2246,4 +2247,31 @@ TEST_CASE("All-narrow internal scripted solid uses the native concentric substit
     const SolidPlanePathSnapshot snapshot = solid_plane_path_snapshot(print);
     CHECK(snapshot.path_count > 0);
     CHECK(snapshot.roles.count(erSolidInfill) == 1);
+}
+
+TEST_CASE("CLI stock process must not disguise authored PlanePath settings", "[Fill][ScriptedPlanePath]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    const auto read = [&config](const std::string &key) {
+        const ConfigOption *option = config.option(key);
+        return option ? option->serialize() : std::string();
+    };
+    CHECK_FALSE(PlanePath::is_stock_process_with_authored_binding("system", read));
+    for (const char *prefix : {"top_surface", "bottom_surface", "internal_solid_infill"}) {
+        CAPTURE(prefix);
+        const std::string role(prefix);
+        config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict(role + "_pattern", "scriptedplanepath");
+        CHECK(PlanePath::is_stock_process_with_authored_binding("system", read));
+        CHECK_FALSE(PlanePath::is_stock_process_with_authored_binding("user", read));
+        CHECK_FALSE(PlanePath::is_stock_process_with_authored_binding("User", read));
+        config = DynamicPrintConfig::full_print_config();
+        config.set(role + "_script_pattern", std::string("org.planepath.fixture@1.0.0#") + std::string(64, 'a'));
+        CHECK(PlanePath::is_stock_process_with_authored_binding("system", read));
+        CHECK_FALSE(PlanePath::is_stock_process_with_authored_binding("user", read));
+        config = DynamicPrintConfig::full_print_config();
+        config.set(role + "_script_params", std::string("{\"seed\":1729}"));
+        CHECK(PlanePath::is_stock_process_with_authored_binding("system", read));
+        CHECK_FALSE(PlanePath::is_stock_process_with_authored_binding("user", read));
+    }
 }

@@ -674,17 +674,23 @@ jobs:
           appimagetool=$(find build -name "appimagetool.AppImage" | head -1)
           ARCH=$(uname -m) "$appimagetool" --appimage-extract-and-run squashfs-root "$appimage"
           rm -rf squashfs-root
-        # Ship the freshly-built validator so slice_check_linux (build_all.yml)
-        # can slice-sweep the shipped profiles with this PR's engine. Taken from
-        # the aarch64 leg so the sweep also exercises the arm build; x86_64 on
-        # SELF_HOSTED, which skips arm64.
+        # Both Linux legs may supply same-run source-matched validators. The
+        # PlanePath x86_64 PR leg is enough; build_all also consumes this artifact.
+      - name: Stamp profile validator source receipt
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/profile_validator_artifact.py stamp ./build/src/Release "$GITHUB_SHA"
       - name: Upload profile validator (for slice check)
-        if: ${{ runner.os == 'Linux' && (vars.SELF_HOSTED && inputs.arch != 'aarch64' || !vars.SELF_HOSTED && inputs.arch == 'aarch64') }}
+        if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ github.sha }}-profile-validator-linux-${{ inputs.arch == 'aarch64' && 'aarch64' || 'x86_64' }}
           overwrite: true
-          path: ./build/src/Release/OrcaSlicer_profile_validator
+          path: |
+            ./build/src/Release/OrcaSlicer_profile_validator
+            ./build/src/Release/profile-validator-source.json
           retention-days: 5
           if-no-files-found: error
 

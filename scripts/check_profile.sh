@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Local twin of the "Check profiles" CI job (.github/workflows/check_profiles.yml).
+# Local twin of the "Check profiles" CI job (.github/workflows/planepath_ci.yml).
 #
 # Runs the same five checks, in the same order, with the same validator flags, and with the
 # same semantics: every check runs even after an earlier one fails (the workflow's
@@ -84,8 +84,8 @@ Options:
       --validator BIN  OrcaSlicer_profile_validator to use; also \$ORCA_PROFILE_VALIDATOR.
                        Default: the local build*/ Release build (then RelWithDebInfo, then
                        Debug) for this architecture, else the nightly release build is
-                       downloaded for this platform
-      --download       ignore local builds and use the downloaded nightly validator
+                       downloaded for this platform (advisory, not exact CI reproduction)
+      --download       advisory upstream nightly comparison, not the exact-source CI validator
       --refresh        re-download the validator and fixtures instead of using the cache
       --work-dir DIR   downloads, logs and fixture trees (default: ${DEFAULT_WORK_DIR})
   -l, --log-level N    validator log level (default: ${LOG_LEVEL}, as in CI)
@@ -312,7 +312,7 @@ EOF
     printf '%s\n' "${foreign}"
 }
 
-# The nightly release build, same one CI uses. Linux ships the bare binary, macOS a .dmg
+# The mutable upstream nightly is advisory, not the source-matched binary used by CI. Linux ships the bare binary, macOS a .dmg
 # holding the signed .app, Windows an .exe.
 download_validator() {
     local dest="${WORK_DIR}/validator" binary dmg app mounted app_src
@@ -370,7 +370,7 @@ resolve_validator() {
         fi
     fi
     VALIDATOR="$(download_validator)" || die "could not obtain a profile validator"
-    msg "using downloaded validator: ${VALIDATOR}"
+    msg "using downloaded upstream validator (advisory; not a source-matched CI reproduction): ${VALIDATOR}"
 }
 
 # ---------------------------------------------------------------------------- checks
