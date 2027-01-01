@@ -1,0 +1,20 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+function generate(ctx, out)
+    local origin_x, origin_y = ctx.min_x, ctx.min_y
+    local w = math.max(1, ctx.max_x - origin_x)
+    local h = math.max(1, ctx.max_y - origin_y)
+    local axis = ctx.params.axis
+    local swap = axis == "y" or (axis == "auto" and h > w)
+    if swap then w, h = h, w end
+    local rows = math.ceil(h)
+    assert(2 * (rows + 1) <= 100000, "Raster exceeds 100000 points")
+    local function point(x, y)
+        if swap then out:point(origin_x + y, origin_y + x)
+        else out:point(origin_x + x, origin_y + y) end
+    end
+    for row = 0, rows do
+        local y = h * row / rows
+        if row % 2 == 0 then point(0, y) point(w, y)
+        else point(w, y) point(0, y) end
+    end
+end

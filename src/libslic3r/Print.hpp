@@ -42,6 +42,7 @@ class SupportLayer;
 class TreeSupportData;
 class TreeSupport;
 class ExtrusionLayers;
+namespace PlanePath { class PatternRegistrySnapshot; }
 namespace MultiNozzleUtils { class NozzleGroupResultBase; class LayeredNozzleGroupResult; }
 
 #define MAX_OUTER_NOZZLE_DIAMETER   4
@@ -934,6 +935,8 @@ public:
     static void set_slicing_pipeline_hook_fn(SlicingPipelineHookFn fn) { s_slicing_pipeline_hook_fn = std::move(fn); }
 
     Print() = default;
+    // Immutable for the entire slice, shared by all workers and layers.
+    std::shared_ptr<const PlanePath::PatternRegistrySnapshot> planepath_snapshot() const { return m_planepath_snapshot; }
 	virtual ~Print() { this->clear(); }
 
 	PrinterTechnology	technology() const noexcept override { return ptFFF; }
@@ -1362,6 +1365,7 @@ private:
     // Sequential (by-object) selector plans, keyed by object; see sequential_dynamic_orderings().
     // Rebuilt (or cleared) on every process().
     std::map<const PrintObject*, ToolOrdering> m_sequential_dynamic_orderings;
+    std::shared_ptr<const PlanePath::PatternRegistrySnapshot> m_planepath_snapshot;
 
     // Used to cache filament parameter information
     FilamentIndexMap m_filament_index_map;

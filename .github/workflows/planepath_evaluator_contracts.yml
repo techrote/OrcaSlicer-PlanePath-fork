@@ -1,0 +1,46 @@
+name: PlanePath evaluator contracts
+
+on:
+  push:
+    branches:
+      - 'renaissance/programmable-*'
+      - '!renaissance/programmable-manufacturing-001'
+      - 'test-build/programmable-*'
+    paths:
+      - 'scripts/planepath/evaluator/**'
+      - 'scripts/planepath/package-evaluator.py'
+      - 'scripts/planepath/refresh-lua-cache.py'
+      - 'scripts/planepath/create-example-projects.py'
+      - 'examples/planepath/**'
+      - '.github/workflows/planepath_evaluator_contracts.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/planepath/evaluator/**'
+      - 'scripts/planepath/package-evaluator.py'
+      - 'scripts/planepath/refresh-lua-cache.py'
+      - 'scripts/planepath/create-example-projects.py'
+      - 'examples/planepath/**'
+      - '.github/workflows/planepath_evaluator_contracts.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  custody-and-examples:
+    name: Source custody and example interchange
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run evaluator and geometry contracts
+        run: python -m unittest discover -s scripts/planepath/evaluator -p "test_*.py" -v

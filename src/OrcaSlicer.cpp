@@ -56,6 +56,7 @@ using namespace nlohmann;
 #include "libslic3r/Config.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PlanePathPresetIntent.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/Model.hpp"
@@ -2339,6 +2340,23 @@ int CLI::run(int argc, char **argv)
             if (!new_process_name.empty()) {
                 boost::nowide::cerr << "duplicate process config file: " << file << std::endl;
                 record_exit_reson(outfile_dir, CLI_CONFIG_FILE_ERROR, 0, cli_errors[CLI_CONFIG_FILE_ERROR], sliced_info);
+                flush_and_exit(CLI_CONFIG_FILE_ERROR);
+            }
+            // The standalone --load-settings file cannot masquerade as a system
+            // process while carrying user-authored PlanePath selections. That path
+            // writes an empty override column, so reopening would quietly refresh
+            // not only the pattern bindings but also accompanying process values.
+            // Leave native stock settings and explicitly named user presets alone.
+            if (PlanePath::is_stock_process_with_authored_binding(config_from, [&config](const std::string &key) {
+                    const ConfigOption *option = config.option(key);
+                    return option ? option->serialize() : std::string();
+                })) {
+                const std::string diagnostic = "Scripted PlanePath: a process loaded from a standalone file cannot "
+                    "declare from=system with authored script settings. Save it as a user process "
+                    "(from=user, distinct name, optional system parent) before slicing or exporting.";
+                BOOST_LOG_TRIVIAL(error) << diagnostic;
+                boost::nowide::cerr << diagnostic << std::endl;
+                record_exit_reson(outfile_dir, CLI_CONFIG_FILE_ERROR, 0, diagnostic, sliced_info);
                 flush_and_exit(CLI_CONFIG_FILE_ERROR);
             }
             new_process_name = config_name;

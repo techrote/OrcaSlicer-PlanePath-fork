@@ -13,6 +13,8 @@
 #include "ExtrusionEntity.hpp"
 #include "Fill.hpp"
 #include "FillPatternTraits.hpp"
+#include "FillPlanePath.hpp"
+#include "../Script/PatternRegistry.hpp"
 #include "SurfaceFillParams.hpp"
 #include "FillRectilinear.hpp"
 #include "FillLightning.hpp"
@@ -722,6 +724,10 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	std::set<SurfaceFillParams> 						set_surface_params;
 	std::vector<std::vector<const SurfaceFillParams*>> 	region_to_surface_params(layer.regions().size(), std::vector<const SurfaceFillParams*>());
     SurfaceFillParams									params;
+    auto reset_contextual_params = [&params]() {
+        params.fill_order = SurfaceFillOrder::Default;
+        params.smooth_factor = 0.;
+    };
     bool 												has_internal_voids = false;
 	const PrintObjectConfig&							object_config = layer.object()->config();
 
@@ -749,8 +755,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	        	has_internal_voids = true;
 	        else {
 		        const PrintRegionConfig &region_config = layerm.region().config();
-                // The key is reused; reset only the *new* invocation identity.
-                // fill_order and smooth_factor carry-over remain under issue #24.
+                // Each surface starts with independent contextual settings and invocation identity.
+                reset_contextual_params();
                 params.script_invocation = {};
                 ScriptedPlanePathContext script_context = ScriptedPlanePathContext::None;
 		        FlowRole extrusion_role = surface.is_top() ? frTopSolidInfill : (surface.is_solid() ? frSolidInfill : frInfill);
@@ -824,7 +830,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 // center-based pattern; everything else stays at Default to keep batching together.
                 params.script_invocation = scripted_invocation_for_effective_pattern(
                     region_config, params.pattern, is_bridge ? ScriptedPlanePathContext::None : script_context);
-                // This sentinel has no native trait descriptor; it fails at the filler boundary.
+                // Package traits are resolved from the immutable slice snapshot.
                 if (params.pattern != ipScriptedPlanePath && native_fill_pattern_traits(params.pattern).surface_fill_order) {
                     if (params.extrusion_role == erTopSolidInfill)
                         params.fill_order = region_config.top_surface_fill_order.value;
@@ -1042,7 +1048,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 	        		break;
 	        	}
 	        if (internal_solid_fill == nullptr) {
-	        	// Produce another solid fill.
+	        	// Produce another solid fill. This bypasses normal surface traversal,
+                // so reset contextual fields before reusing the scratch key.
+                reset_contextual_params();
 		        params.extruder 	 = layerm.region().extruder(frSolidInfill);
                 const auto top_pattern = layerm.region().config().top_surface_pattern;
                 if(top_pattern == ipMonotonic || top_pattern == ipMonotonicLine)
@@ -1111,12 +1119,13 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 
 // Orca: Anchors and printed infill must share the same body origin. Keep the choice
 // here so per-model surface centering and separated sparse infill cannot drift apart.
-static BoundingBox infill_bounding_box(const Layer &layer, const SurfaceFill &fill, const ExPolygon &expoly, BoundingBox bbox)
+static BoundingBox infill_bounding_box(const Layer &layer, const SurfaceFill &fill, const ExPolygon &expoly, BoundingBox bbox,
+                                      const FillPatternTraits *script_traits = nullptr)
 {
     const auto &params = fill.params;
     const auto &config = layer.regions()[fill.region_id]->region().config();
-    // Unresolved scripts never inherit native origin/reversal/separability capabilities.
-    const FillPatternTraits traits = params.pattern == ipScriptedPlanePath ? FillPatternTraits{} : native_fill_pattern_traits(params.pattern);
+    const FillPatternTraits traits = script_traits ? *script_traits :
+        (params.pattern == ipScriptedPlanePath ? FillPatternTraits{} : native_fill_pattern_traits(params.pattern));
     const bool external = params.extrusion_role == erTopSolidInfill || params.extrusion_role == erBottomSurface;
     const bool per_model = external && params.center_of_surface_pattern == CenterOfSurfacePattern::Each_Model &&
                            traits.surface_center_controls;
@@ -1184,6 +1193,17 @@ void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive:
     for (SurfaceFill &surface_fill : surface_fills) {
         // Create the filler object.
         std::unique_ptr<Fill> f = std::unique_ptr<Fill>(Fill::new_from_type(surface_fill.params.pattern));
+        FillScriptedPlanePath *scripted_fill = nullptr;
+        if (surface_fill.params.pattern == ipScriptedPlanePath) {
+            scripted_fill = static_cast<FillScriptedPlanePath *>(f.get());
+            const auto snapshot = this->object()->print()->planepath_snapshot();
+            if (!snapshot) throw SlicingError("Scripted PlanePath slice snapshot is missing");
+            try {
+                const auto &invocation = surface_fill.params.script_invocation;
+                scripted_fill->configure(snapshot->resolve(invocation.package_id, invocation.canonical_params),
+                                         this->object()->print());
+            } catch (const std::exception &error) { throw SlicingError(error.what()); }
+        }
         f->set_bounding_box(bbox);
         f->layer_id = this->id();
         {
@@ -1279,12 +1299,13 @@ void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive:
             params.symmetric_infill_y_axis = surface_fill.params.symmetric_infill_y_axis;
 
         }
-		if (surface_fill.params.pattern != ipScriptedPlanePath && native_fill_pattern_traits(surface_fill.params.pattern).layer_forbids_reverse)
+		if (scripted_fill ? scripted_fill->traits().layer_forbids_reverse : native_fill_pattern_traits(surface_fill.params.pattern).layer_forbids_reverse)
 			params.can_reverse = false;
 		for (ExPolygon& expoly : surface_fill.expolygons) {
 
             // Orca: Reuse the body origin used for bridge anchoring, resetting it for each surface.
-            f->set_bounding_box(infill_bounding_box(*this, surface_fill, expoly, bbox));
+            f->set_bounding_box(infill_bounding_box(*this, surface_fill, expoly, bbox,
+                                                       scripted_fill ? &scripted_fill->traits() : nullptr));
 
             f->no_overlap_expolygons = intersection_ex(surface_fill.no_overlap_expolygons, ExPolygons() = {expoly}, ApplySafetyOffset::Yes);
             if (params.symmetric_infill_y_axis) {

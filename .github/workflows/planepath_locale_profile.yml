@@ -1,0 +1,90 @@
+name: PlanePath pp2 locale independence
+on:
+  push:
+    branches: ['renaissance/programmable-runtime-locale-001']
+    paths:
+      - 'deps/Lua/**'
+      - 'src/libslic3r/Script/**'
+      - 'scripts/planepath/**'
+      - 'tests/libslic3r/test_script_runtime.cpp'
+      - '.github/workflows/planepath_locale_profile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: planepath-locale-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    name: pp2 locale policy (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux Release
+            os: ubuntu-24.04
+            config: Release
+            sanitize: 'OFF'
+            harness: registry-tests
+          - label: Linux ASan-UBSan
+            os: ubuntu-24.04
+            config: Release
+            sanitize: 'ON'
+            harness: registry-tests
+          - label: Windows Release
+            os: windows-latest
+            config: Release
+            sanitize: 'OFF'
+            harness: lua-runtime-tests
+          - label: Windows Debug
+            os: windows-latest
+            config: Debug
+            sanitize: 'OFF'
+            harness: lua-runtime-tests
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - name: Install actual distinct locale fixtures
+        if: runner.os == 'Linux'
+        run: sudo locale-gen de_DE.UTF-8 en_US.UTF-8
+      - name: Build exact pp2 core and production-source harness
+        shell: pwsh
+        run: |
+          git rev-parse HEAD | Out-File -Encoding utf8 planepath-locale-source.txt
+          cmake -S deps -B .locale-deps -DPLANEPATH_LUA_ONLY=ON -DSLIC3R_CAD=OFF -DPLANEPATH_LUA_SANITIZE=${{ matrix.sanitize }} -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build .locale-deps --target dep_Lua --config ${{ matrix.config }} --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $prefix = Join-Path $env:GITHUB_WORKSPACE '.locale-deps/OrcaSlicer_dep/usr/local'
+          cmake -S scripts/planepath/lua-dep-smoke -B .locale-smoke -DPLANEPATH_LUA_PREFIX="$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build .locale-smoke --config ${{ matrix.config }} --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S scripts/planepath/${{ matrix.harness }} -B .locale-tests -DPLANEPATH_LUA_PREFIX="$prefix" -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DPLANEPATH_SANITIZE=${{ matrix.sanitize }} -DPLANEPATH_REQUIRE_LOCALE_VARIATION=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build .locale-tests --config ${{ matrix.config }} --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify linked core and deterministic locale policy
+        shell: pwsh
+        run: |
+          ctest --test-dir .locale-smoke -C ${{ matrix.config }} -V 2>&1 | Tee-Object -FilePath planepath-locale-smoke.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir .locale-tests -C ${{ matrix.config }} -V --output-on-failure 2>&1 | Tee-Object -FilePath planepath-locale-tests.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: planepath-pp2-${{ matrix.label }}-${{ github.sha }}
+          include-hidden-files: true
+          path: |
+            planepath-locale-source.txt
+            planepath-locale-smoke.log
+            planepath-locale-tests.log
+            .locale-tests/Testing/Temporary/LastTest.log
+            resources/licenses/Lua-5.5.1-SOURCE.txt

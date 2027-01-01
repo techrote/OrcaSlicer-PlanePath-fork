@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Local twin of the "Check profiles" CI job (.github/workflows/check_profiles.yml), for Windows.
+    Local twin of the "Check profiles" CI job (.github/workflows/planepath_ci.yml), for Windows.
 
 .DESCRIPTION
     The Windows counterpart of scripts/check_profile.sh, and kept deliberately close to it.
@@ -53,10 +53,10 @@
 .PARAMETER Validator
     OrcaSlicer_profile_validator.exe to use; also $env:ORCA_PROFILE_VALIDATOR. Default: the local
     build*\ Release build (then RelWithDebInfo, MinSizeRel, Debug) for this architecture, else
-    the nightly release build is downloaded.
+    the nightly release build is downloaded (advisory, not exact CI reproduction).
 
 .PARAMETER Download
-    Ignore local builds and use the downloaded nightly validator.
+    Ignore local builds for an advisory comparison against the upstream nightly validator.
 
 .PARAMETER Refresh
     Re-download the validator and fixtures instead of using the cache.
@@ -358,7 +358,7 @@ function Find-LocalValidator {
     return $emulated
 }
 
-# The nightly release build, same one CI uses. Windows ships the bare .exe, x64 only.
+# The mutable upstream nightly is advisory, not the source-matched binary used by CI. Windows ships the bare .exe, x64 only.
 function Save-NightlyValidator {
     if ($HostArch -ne 'x64') {
         Write-Host "the nightly Windows validator is x64; it runs here under emulation"
@@ -381,7 +381,7 @@ function Resolve-Validator {
         }
     }
     try { $downloaded = Save-NightlyValidator } catch { Die "could not obtain a profile validator: $_" }
-    Write-Host "using downloaded validator: $downloaded"
+    Write-Host "using downloaded upstream validator (advisory; not a source-matched CI reproduction): $downloaded"
     return $downloaded
 }
 

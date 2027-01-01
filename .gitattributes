@@ -10,3 +10,7 @@
 # resume after `call :label`. With LF endings that offset can land wrong and the
 # label lookup fails, so keep these CRLF whatever the platform.
 *.bat text eol=crlf
+
+# PlanePath package identity and embedded Lua notices use exact LF bytes.
+resources/planepath/** text eol=lf
+resources/licenses/Lua-5.5.1*.txt text eol=lf

@@ -1,0 +1,93 @@
+name: PlanePath registry and runtime security
+
+on:
+  push:
+    branches: ['renaissance/programmable-registry-001']
+    paths:
+      - 'src/libslic3r/Script/**'
+      - 'scripts/planepath/registry-tests/**'
+      - 'scripts/planepath/lua-runtime-tests/**'
+      - 'tests/libslic3r/test_script_runtime.cpp'
+      - 'tests/libslic3r/test_pattern_registry_policy.cpp'
+      - 'cmake/PlanePathPackages.cmake'
+      - 'resources/planepath/**'
+      - 'deps/Lua/**'
+      - '.github/workflows/planepath_registry.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/libslic3r/Script/**'
+      - 'scripts/planepath/registry-tests/**'
+      - 'scripts/planepath/lua-runtime-tests/**'
+      - 'tests/libslic3r/test_script_runtime.cpp'
+      - 'tests/libslic3r/test_pattern_registry_policy.cpp'
+      - 'cmake/PlanePathPackages.cmake'
+      - 'resources/planepath/**'
+      - 'deps/Lua/**'
+      - '.github/workflows/planepath_registry.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: planepath-registry-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  registry-security:
+    name: Registry and pinned runtime (${{ matrix.profile }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: Release
+            sanitize: 'OFF'
+          - profile: ASan-UBSan
+            sanitize: 'ON'
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - name: Install numeric and collation locale fixtures
+        run: sudo locale-gen de_DE.UTF-8 en_US.UTF-8
+      - name: Build exact pinned Lua C core
+        run: |
+          cmake -S deps -B .pp-registry-deps -DSLIC3R_CAD=OFF -DPLANEPATH_LUA_ONLY=ON -DPLANEPATH_LUA_SANITIZE=${{ matrix.sanitize }} -DCMAKE_BUILD_TYPE=Release
+          cmake --build .pp-registry-deps --target dep_Lua --config Release --parallel 2
+      - name: Configure production registry and runtime harness
+        run: |
+          cmake -S scripts/planepath/registry-tests -B .pp-registry-tests -DPLANEPATH_REQUIRE_LOCALE_VARIATION=ON -DPLANEPATH_LUA_PREFIX="$GITHUB_WORKSPACE/.pp-registry-deps/OrcaSlicer_dep/usr/local" -DPLANEPATH_SANITIZE=${{ matrix.sanitize }} -DCMAKE_BUILD_TYPE=Release
+          cmake --build .pp-registry-tests --config Release --parallel 2
+      - name: Run hostile-input and concurrency tests
+        shell: bash
+        run: |
+          set -o pipefail
+          git rev-parse HEAD > .pp-registry-source.txt
+          ctest --test-dir .pp-registry-tests -C Release -V --output-on-failure 2>&1 | tee .pp-registry-tests.log
+      - name: Expose assertion evidence in check annotations
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('.pp-registry-tests.log')
+          if path.exists():
+              tail = path.read_text(errors='replace')[-12000:]
+              tail = tail.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::error title=PlanePath registry/runtime failure::' + tail)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: planepath-registry-${{ matrix.profile }}-${{ github.sha }}
+          path: |
+            .pp-registry-source.txt
+            .pp-registry-tests.log
+            .pp-registry-tests/Testing/Temporary/LastTest.log
+          include-hidden-files: true
+          if-no-files-found: warn

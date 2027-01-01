@@ -113,8 +113,12 @@ const t_field& OptionsGroup::build_field(const t_config_option_key& id, const Co
     field->m_on_change   = [this](const std::string& opt_id, const boost::any& value) {
         //! This function will be called from Field.
         //! Call OptionGroup._on_change(...)
-        if (!m_disabled)
+        if (!m_disabled) {
+            auto intercept = m_field_edit_interceptors.find(opt_id);
+            if (intercept != m_field_edit_interceptors.end() && intercept->second(value))
+                return;
             this->on_change_OG(opt_id, value);
+        }
     };
     field->m_on_kill_focus = [this](const std::string& opt_id) {
         //! This function will be called from Field.
@@ -519,7 +523,7 @@ void OptionsGroup::activate_line(Line& line)
 
     // add extra sizers if any
     for (auto extra_widget : line.get_extra_widgets()) {
-        if (line.get_extra_widgets().size() == 1 && !staticbox) {
+        if (line.get_extra_widgets().size() == 1 && !staticbox && !custom_ctrl) {
             // extra widget for non-staticbox option group (like for the frequently used parameters on the sidebar) should be wxALIGN_RIGHT
             const auto v_sizer = new wxBoxSizer(wxVERTICAL);
             sizer->Add(v_sizer, option_set.size() == 1 ? 0 : 1, wxEXPAND);

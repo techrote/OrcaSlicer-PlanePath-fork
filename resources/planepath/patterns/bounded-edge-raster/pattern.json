@@ -1,0 +1,41 @@
+{
+  "id": "org.planepath.bounded-edge-raster",
+  "name": "Bounded-gap edge raster",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "A directional monotone serpentine increases lane count to keep every transverse grid gap at most one unit while biasing edge or centre density.",
+  "license": "AGPL-3.0-or-later",
+  "category": "adaptive",
+  "domain": "rectangle",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "preserve_source",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": [
+    {
+      "name": "axis",
+      "type": "enum",
+      "label": "Long-stroke axis",
+      "description": "Auto chooses the longer fill-aligned bounding-box direction; x or y fixes it.",
+      "default": "auto",
+      "values": [
+        "auto",
+        "x",
+        "y"
+      ]
+    },
+    {
+      "name": "bias",
+      "type": "number",
+      "label": "Distribution bias",
+      "description": "Negative compresses edge lanes; positive compresses central lanes. Extra lanes bound the largest gap, but compressed lanes can overlap deposited beads.",
+      "default": -0.35,
+      "min": -0.6,
+      "max": 0.6,
+      "step": 0.05
+    }
+  ]
+}

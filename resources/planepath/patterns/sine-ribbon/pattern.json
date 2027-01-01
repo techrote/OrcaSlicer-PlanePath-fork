@@ -1,0 +1,49 @@
+{
+  "id": "org.planepath.sine-ribbon",
+  "name": "Sine ribbon",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "Smooth parallel wave ribbons with zero displacement at the region's upper and lower rows.",
+  "license": "AGPL-3.0-or-later",
+  "category": "decorative",
+  "domain": "rectangle",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "preserve_source",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": [
+    {
+      "name": "amplitude",
+      "type": "number",
+      "label": "Wave amplitude",
+      "description": "Maximum displacement from each row in local grid units.",
+      "default": 0.3,
+      "min": 0,
+      "max": 0.45,
+      "step": 0.01
+    },
+    {
+      "name": "phase",
+      "type": "number",
+      "label": "Phase",
+      "description": "Initial wave phase in complete cycles.",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "step": 0.01
+    },
+    {
+      "name": "wavelength",
+      "type": "number",
+      "label": "Wavelength",
+      "description": "Wave repeat distance in local grid units.",
+      "default": 8,
+      "min": 2,
+      "max": 64,
+      "step": 0.25
+    }
+  ]
+}

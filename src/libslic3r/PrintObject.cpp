@@ -1421,6 +1421,12 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posPrepareInfill);
         } else if (
                opt_key == "top_surface_pattern"
+            || opt_key == "top_surface_script_pattern"
+            || opt_key == "top_surface_script_params"
+            || opt_key == "bottom_surface_script_pattern"
+            || opt_key == "bottom_surface_script_params"
+            || opt_key == "internal_solid_infill_script_pattern"
+            || opt_key == "internal_solid_infill_script_params"
             || opt_key == "bottom_surface_pattern"
             || opt_key == "top_surface_fill_order"
             || opt_key == "bottom_surface_fill_order"

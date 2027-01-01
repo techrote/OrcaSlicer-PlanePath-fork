@@ -119,6 +119,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PluginSource.hpp
     GUI/PluginSort.hpp
     GUI/PluginStatus.hpp
+    GUI/PlanePathPatternDialog.cpp
+    GUI/PlanePathPatternDialog.hpp
     GUI/PluginPickerDialog.cpp
     GUI/PluginPickerDialog.hpp
     GUI/PluginsDialog.cpp

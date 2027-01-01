@@ -2,6 +2,7 @@
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
 #include "PresetHints.hpp"
+#include "PlanePathPatternDialog.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/FilamentMixer.hpp"
@@ -2749,6 +2750,88 @@ void TabPrint::build()
         m_presets = &m_preset_bundle->prints;
     load_initial_data();
 
+    // PlanePath keeps the native enum static; each solid context owns a package
+    // selection and canonical JSON. An empty first-use binding is selected
+    // before the field event writes the scripted enum into the config.
+    auto append_script_controls = [this](ConfigOptionsGroupShp group,
+                                         const std::string &prefix, PlanePath::ScriptSurface surface) {
+        const std::string pattern_key = prefix + "_pattern";
+        const std::string id_key = prefix + "_script_pattern";
+        const std::string params_key = prefix + "_script_params";
+        auto choose_pattern = [this, pattern_key, id_key, params_key, surface](bool activate_script) {
+            try {
+                PlanePathPatternDialog dialog(this, m_config->opt_string(id_key),
+                                              m_config->opt_string(params_key), surface);
+                if (dialog.ShowModal() != wxID_OK) {
+                    if (activate_script) reload_config();
+                    return;
+                }
+                const bool change_enum = activate_script &&
+                    m_config->option(pattern_key)->getInt() != int(ipScriptedPlanePath);
+                if (!change_enum && m_config->opt_string(id_key) == dialog.selection() &&
+                    m_config->opt_string(params_key) == dialog.parameters()) {
+                    if (activate_script) reload_config();
+                    return;
+                }
+                // Allocate companions before committing, and group all three
+                // edits into the existing model/plate snapshot and update guard.
+                auto id = std::make_unique<ConfigOptionString>(dialog.selection());
+                auto params = std::make_unique<ConfigOptionString>(dialog.parameters());
+                std::unique_ptr<Plater::SingleSnapshot> snapshot;
+                if (auto *plater = wxGetApp().plater())
+                    snapshot = std::make_unique<Plater::SingleSnapshot>(plater);
+                SuppressBackgroundProcessingUpdate suppress_update;
+                m_config->set_key_value(id_key, id.release());
+                m_config->set_key_value(params_key, params.release());
+                if (change_enum)
+                    m_config->option(pattern_key)->setInt(int(ipScriptedPlanePath));
+                update_dirty();
+                on_value_change(id_key, dialog.selection());
+                on_value_change(params_key, dialog.parameters());
+                // Publish the scripted enum to object overrides last, after
+                // both companion values have been written.
+                if (change_enum)
+                    on_value_change(pattern_key, int(ipScriptedPlanePath));
+                reload_config();
+            } catch (const std::exception &error) {
+                if (activate_script) reload_config();
+                MessageDialog dialog(this, wxString::FromUTF8(error.what()),
+                                     _L("PlanePath pattern"), wxOK | wxICON_ERROR);
+                dialog.ShowModal();
+            }
+        };
+        group->m_field_edit_interceptors[pattern_key] =
+            [this, id_key, choose_pattern](const boost::any &value) {
+                const int *pattern = boost::any_cast<int>(&value);
+                if (!pattern || *pattern != int(ipScriptedPlanePath) ||
+                    !m_config->opt_string(id_key).empty())
+                    return false;
+                // The combo box has changed visually, but the config still
+                // carries its prior value. Restore it without firing a field
+                // event (including mixed object overrides), then ask explicitly.
+                reload_config();
+                choose_pattern(true);
+                return true;
+            };
+        Option id_option = group->get_option(id_key);
+        id_option.opt.width = 30;
+        Line id_line = group->create_single_option_line(id_option);
+        id_line.append_widget([choose_pattern](wxWindow *parent) {
+            auto *sizer = new wxBoxSizer(wxHORIZONTAL);
+            auto *button = new wxButton(parent, wxID_ANY, _L("Browse / preview"));
+            button->SetToolTip(_L("Choose an installed PlanePath package and its parameters; Use pattern saves the selection."));
+            button->Bind(wxEVT_BUTTON, [choose_pattern](wxCommandEvent &) { choose_pattern(false); });
+            sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL);
+            return sizer;
+        });
+        group->append_line(id_line);
+        Option params_option = group->get_option(params_key);
+        params_option.opt.multiline = true;
+        params_option.opt.full_width = true;
+        params_option.opt.height = 3;
+        group->append_single_option_line(params_option);
+    };
+
     auto page = add_options_page(L("Quality"), "custom-gcode_quality"); // ORCA: icon only visible on placeholders
         auto optgroup = page->new_optgroup(L("Layer height"), L"param_layer_height");
         optgroup->append_single_option_line("layer_height","quality_settings_layer_height");
@@ -2899,6 +2982,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("top_shell_thickness", "strength_settings_top_bottom_shells#shell-thickness");
         optgroup->append_single_option_line("top_surface_density", "strength_settings_top_bottom_shells#surface-density");
         optgroup->append_single_option_line("top_surface_pattern", "strength_settings_top_bottom_shells#surface-pattern");
+        append_script_controls(optgroup, "top_surface", PlanePath::ScriptSurface::Top);
         optgroup->append_single_option_line("top_surface_fill_order", "strength_settings_top_bottom_shells#fill-order");
         optgroup->append_single_option_line("top_layer_direction", "strength_settings_infill#top-bottom-direction");
         optgroup->append_single_option_line("top_surface_expansion", "strength_settings_top_bottom_shells#surface-expansion");
@@ -2908,6 +2992,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("bottom_shell_thickness", "strength_settings_top_bottom_shells#shell-thickness");
         optgroup->append_single_option_line("bottom_surface_density", "strength_settings_top_bottom_shells#surface-density");
         optgroup->append_single_option_line("bottom_surface_pattern", "strength_settings_top_bottom_shells#surface-pattern");
+        append_script_controls(optgroup, "bottom_surface", PlanePath::ScriptSurface::Bottom);
         optgroup->append_single_option_line("bottom_surface_fill_order", "strength_settings_top_bottom_shells#fill-order");
         optgroup->append_single_option_line("bottom_layer_direction", "strength_settings_infill#top-bottom-direction");
         optgroup->append_single_option_line("center_of_surface_pattern", "strength_settings_top_bottom_shells#center-surface-pattern-on");
@@ -2938,6 +3023,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("infill_anchor_max", "strength_settings_infill#anchor");
         optgroup->append_single_option_line("infill_anchor", "strength_settings_infill#anchor");
         optgroup->append_single_option_line("internal_solid_infill_pattern", "strength_settings_infill#internal-solid-infill");
+        append_script_controls(optgroup, "internal_solid_infill", PlanePath::ScriptSurface::InternalSolid);
         optgroup->append_single_option_line("solid_infill_direction", "strength_settings_infill#direction");
         optgroup->append_single_option_line("solid_infill_rotate_template", "strength_settings_infill_rotation_template_metalanguage");
         optgroup->append_single_option_line("gap_fill_target", "strength_settings_infill#apply-gap-fill");

@@ -1,0 +1,59 @@
+{
+  "id": "org.planepath.seeded-ribbon",
+  "name": "Seeded two-scale ribbon",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "Two incommensurate sinusoidal scales create reproducible non-repeating ribbon contours from an explicit seed.",
+  "license": "AGPL-3.0-or-later",
+  "category": "decorative",
+  "domain": "rectangle",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "preserve_source",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": [
+    {
+      "name": "amplitude",
+      "type": "number",
+      "label": "Contour amplitude",
+      "description": "Maximum combined displacement in local grid units.",
+      "default": 0.32,
+      "min": 0,
+      "max": 0.45,
+      "step": 0.01
+    },
+    {
+      "name": "layer_shift",
+      "type": "number",
+      "label": "Phase per layer",
+      "description": "Deterministic phase advance in cycles per layer.",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "step": 0.025
+    },
+    {
+      "name": "seed",
+      "type": "integer",
+      "label": "Seed",
+      "description": "Explicit local arithmetic generator seed; no ambient random source is used.",
+      "default": 271828,
+      "min": 1,
+      "max": 999999999,
+      "step": 1
+    },
+    {
+      "name": "wavelength",
+      "type": "number",
+      "label": "Primary wavelength",
+      "description": "Longer of the two spatial scales in local grid units.",
+      "default": 9,
+      "min": 2,
+      "max": 64,
+      "step": 0.25
+    }
+  ]
+}

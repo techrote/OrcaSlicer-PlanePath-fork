@@ -1,0 +1,18 @@
+{
+  "id": "org.planepath.hilbert",
+  "name": "Hilbert - native parity",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "A unit-step Hilbert traversal with the exact covering-square orientation of OrcaSlicer's native Hilbert path.",
+  "license": "AGPL-3.0-or-later",
+  "category": "reference",
+  "domain": "power2_square",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "optimizable",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": []
+}

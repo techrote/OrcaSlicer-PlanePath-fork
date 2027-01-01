@@ -1,0 +1,26 @@
+{
+  "id": "org.planepath.peano",
+  "name": "Peano - ternary meander",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "description": "A recursive nine-cell meander that visits every site of a ternary covering square with unit steps.",
+  "license": "AGPL-3.0-or-later",
+  "category": "space_filling",
+  "domain": "power3_square",
+  "traits": {
+    "origin": "bounds_min",
+    "ordering": "preserve_source",
+    "self_crossing": false,
+    "smoothable": false
+  },
+  "parameters": [
+    {
+      "name": "transpose",
+      "type": "boolean",
+      "label": "Transpose axes",
+      "description": "Exchange the two local lattice directions.",
+      "default": false
+    }
+  ]
+}

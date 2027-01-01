@@ -2492,16 +2492,16 @@ void PrintConfigDef::init_fff_params()
         auto *option = this->add(key, coString);
         option->label = label;
         option->category = L("Strength");
-        option->tooltip = parameters ? L("JSON object of scripted PlanePath parameters; execution is unavailable until PP-007.")
-                                     : L("Stable scripted PlanePath package ID; execution is unavailable until PP-007.");
+        option->tooltip = parameters ? L("JSON object of PlanePath parameters. Browse / preview validates the package schema; invalid or excessive scripts stop slicing.")
+                                     : L("Exact PlanePath package selection, including version and content hash. Use Browse / preview to select a package; missing or changed packages stop slicing.");
         option->mode = comAdvanced;
         option->set_default_value(new ConfigOptionString(parameters ? "{}" : ""));
     };
-    add_script_companion("top_surface_script_pattern", L("Top scripted pattern ID"), false);
+    add_script_companion("top_surface_script_pattern", L("Top PlanePath package"), false);
     add_script_companion("top_surface_script_params", L("Top scripted parameters"), true);
-    add_script_companion("bottom_surface_script_pattern", L("Bottom scripted pattern ID"), false);
+    add_script_companion("bottom_surface_script_pattern", L("Bottom PlanePath package"), false);
     add_script_companion("bottom_surface_script_params", L("Bottom scripted parameters"), true);
-    add_script_companion("internal_solid_infill_script_pattern", L("Internal-solid scripted pattern ID"), false);
+    add_script_companion("internal_solid_infill_script_pattern", L("Internal solid PlanePath package"), false);
     add_script_companion("internal_solid_infill_script_params", L("Internal-solid scripted parameters"), true);
 
     def = this->add("outer_wall_line_width", coFloatOrPercent);
